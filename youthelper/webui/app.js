@@ -91,10 +91,13 @@ $('#connect-btn').onclick = async () => {
 try { $('#connect-addr').value = localStorage.getItem('yh-api-base') || 'http://127.0.0.1:8770'; } catch (e) { /* 忽略 */ }
 try { if ($('#connect-token')) $('#connect-token').value = localStorage.getItem('yh-token') || ''; } catch (e) { /* 忽略 */ }
 // 服务端设了访问令牌时，网址上带 ?token=xxx 就能连上（界面不暴露这个概念）
+// ?addr=xxx 则是「分享链接」里指定的服务地址
 try {
   const q = new URLSearchParams(location.search);
   const t = (q.get('token') || '').trim();
   if (t) localStorage.setItem('yh-token', t);
+  const ad = (q.get('addr') || '').trim();
+  if (ad) localStorage.setItem('yh-api-base', ad);
 } catch (e) { /* 忽略 */ }
 $('#progress-cancel').onclick = async () => {
   const id = solveJobId;
@@ -1048,6 +1051,17 @@ function viewSettings() {
     </div>
 
     <div class="card">
+      <h3>分享给同学</h3>
+      <div class="desc">让同一局域网里的同学也能用。把下面的地址发给他们，打开就能连上你电脑上的优题助手。</div>
+      <div class="stack" id="share-box">
+        <div class="faint small">正在读取本机地址…</div>
+      </div>
+      <div class="faint small" style="margin-top:10px">
+        提醒：他们用的是<b>你的优题网账号</b>，能看你的作业、也能替你交作业。
+      </div>
+    </div>
+
+    <div class="card">
       <h3>关于</h3>
       <div class="desc">优题助手 · 只通过优题网公开的学生端接口工作，不修改官方应用、不绕过任何权限控制。</div>
       <div class="small muted">你的账号数据始终留在本机，语音评分由优题网自己的服务完成。</div>
@@ -1087,6 +1101,31 @@ function viewSettings() {
     if (!await confirmDialog('退出登录', '将清除本机保存的令牌与口令。', '退出')) return;
     await api('logout'); toast('已退出登录', 'ok'); restoreSession();
   };
+
+  // 分享给同学：显示局域网地址与分享链接
+  const sbox = $('#share-box');
+  if (sbox) {
+    (async () => {
+      try {
+        const d = await api('share');
+        const links = (d.links || []).map(u => `
+          <div class="spread"><span class="mono">${esc(u)}</span>
+            <button class="btn" data-copy="${esc(u)}">复制</button></div>`).join('');
+        const share = d.share_link ? `
+          <div class="spread" style="margin-top:6px"><span class="mono">${esc(d.share_link)}</span>
+            <button class="btn" data-copy="${esc(d.share_link)}">复制</button></div>
+          <div class="faint small" style="margin-top:6px">带令牌的那条直接发给同学，他们打开就连上了</div>` : '';
+        sbox.innerHTML = links + share +
+          `<div class="faint small" style="margin-top:8px">${esc(d.public_hint || '')}</div>`;
+        sbox.querySelectorAll('[data-copy]').forEach(b => b.onclick = async () => {
+          try { await navigator.clipboard.writeText(b.dataset.copy); toast('已复制', 'ok'); }
+          catch (e) { toast('复制失败，请手动选中复制', 'err'); }
+        });
+      } catch (e) {
+        sbox.innerHTML = '<div class="faint small">读取失败：' + esc(e.message) + '</div>';
+      }
+    })();
+  }
 }
 
 /* ------------------------------------------------------------- 快捷键 */
