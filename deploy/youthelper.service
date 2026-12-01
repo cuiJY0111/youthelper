@@ -1,0 +1,22 @@
+[Unit]
+Description=Youthelper (优题助手) 本地网页服务
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=youthelper
+Group=youthelper
+WorkingDirectory=/opt/youthelper
+Environment=PYTHONUNBUFFERED=1
+# 口令：不落盘，直接从环境变量注入
+Environment=YOUTHELPER_PASSWORD=在这里填口令
+# 访问令牌：对外暴露时必填，本机自用可留空
+Environment=YOUTHELPER_TOKEN=
+Environment=YOUTHELPER_HOME=/var/lib/youthelper
+ExecStart=/usr/bin/python3 -m youthelper web --host 0.0.0.0 --port 8770
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
