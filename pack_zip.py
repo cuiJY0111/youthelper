@@ -13,7 +13,7 @@ import sys
 import zipfile
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
-DEFAULT_OUT = os.path.join(os.path.dirname(ROOT), "优题助手_v1.5.0.zip")
+DEFAULT_OUT = os.path.join(os.path.dirname(ROOT), "优题助手_v1.6.0.zip")
 OUT = os.path.abspath(sys.argv[1]) if len(sys.argv) > 1 else DEFAULT_OUT
 
 EXCLUDE_DIRS = {"build", "build_smoke", "dist", "__pycache__", ".git", ".idea"}
