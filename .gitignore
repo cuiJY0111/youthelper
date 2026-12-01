@@ -1,11 +1,3 @@
 __pycache__/
 *.pyc
 out/
-build/
-dist/
-samples/
-research/*.json
-research/*.log
-research/*.txt
-!research/evidence_homework_tabs.md
-*.zip
