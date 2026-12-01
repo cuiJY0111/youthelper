@@ -18,7 +18,7 @@ if HERE not in sys.path:
 
 
 def _parse_args(argv):
-    opts = {"host": "127.0.0.1", "port": None, "browser": True}
+    opts = {"host": "127.0.0.1", "port": None, "browser": True, "token": None}
     i = 0
     while i < len(argv):
         a = argv[i]
@@ -33,6 +33,9 @@ def _parse_args(argv):
         elif a == "--host" and i + 1 < len(argv):
             opts["host"] = argv[i + 1]
             i += 1
+        elif a == "--token" and i + 1 < len(argv):
+            opts["token"] = argv[i + 1]
+            i += 1
         elif a in ("--help", "-h"):
             print(__doc__)
             raise SystemExit(0)
@@ -45,7 +48,8 @@ def main():
 
     opts = _parse_args(sys.argv[1:])
     log(f"启动参数 {opts}")
-    return launch(host=opts["host"], port=opts["port"], open_browser=opts["browser"])
+    return launch(host=opts["host"], port=opts["port"], open_browser=opts["browser"],
+                  token=opts.get("token"))
 
 
 if __name__ == "__main__":
