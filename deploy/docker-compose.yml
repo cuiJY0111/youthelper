@@ -1,0 +1,24 @@
+# 优题助手 · 常开设备部署
+#
+#   docker compose up -d
+#
+# 口令放 .env（别提交到 git）：
+#   YOUTHELPER_PASSWORD=你的优题网口令
+#   YOUTHELPER_TOKEN=自己编一个访问令牌
+
+services:
+  youthelper:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    image: youthelper:1.5.0
+    container_name: youthelper
+    restart: unless-stopped
+    ports:
+      - "8770:8770"
+    env_file:
+      - .env
+    environment:
+      YOUTHELPER_HOME: /data
+    volumes:
+      - ./data:/data
