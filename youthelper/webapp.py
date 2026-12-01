@@ -4,6 +4,7 @@
 """
 import json
 import os
+import secrets
 import sys
 import threading
 import time
@@ -724,6 +725,33 @@ def _dispatch(name, payload):
             "active": avail[0].name if avail else "",
             "ffmpeg": bool(ffmpeg_path()),
             "cmd": bool(arg("tts_cmd"))}
+    if name == "share":
+        # 「分享给同学」需要的信息：局域网地址、分享链接、访问令牌
+        cfg = _state["cfg"] or Config()
+        _state["cfg"] = cfg
+        ip = lan_ip()
+        port = _state.get("port") or 8770
+        host = _state.get("host") or "127.0.0.1"
+        tok = _SERVICE_TOKEN.get("value") or str(cfg.get("share_token") or "")
+        links = []
+        for h in (ip, host):
+            if h and h != "0.0.0.0" and h not in [x.split("//")[-1].split("/")[0] for x in links]:
+                links.append("http://%s:%d/" % (h, port))
+        share = ""
+        if links and tok:
+            share = links[0] + "?token=" + tok
+        return {
+            "ok": True,
+            "host": host,
+            "port": port,
+            "lan_ip": ip,
+            "links": links,
+            "token": tok,
+            "token_required": bool(tok),
+            "share_link": share,
+            "public_hint": "同一局域网里的同学可以直接打开上面的地址；"
+                           "异地访问需要 HTTPS 隧道（否则浏览器会拦下 http 请求）。",
+        }
     if name == "logout":
         cfg = _state["cfg"] or Config()
         cfg["authorization"] = ""
@@ -777,9 +805,35 @@ def _service_token_ok(handler, extra=""):
     return got == want
 
 
+def lan_ip():
+    """本机在局域网里的 IP（只做一次 UDP connect，不发任何数据）。"""
+    try:
+        import socket
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        try:
+            s.connect(("8.8.8.8", 80))
+            return s.getsockname()[0]
+        finally:
+            s.close()
+    except Exception:
+        return ""
+
+
 def serve(host="127.0.0.1", port=8770, open_browser=True, token=None):
     _state["cfg"] = Config()
-    _SERVICE_TOKEN["value"] = str(token or os.environ.get("YOUTHELPER_TOKEN", "") or "").strip()
+    _state["host"] = host
+    _state["port"] = port
+    tok = str(token or os.environ.get("YOUTHELPER_TOKEN", "") or "").strip()
+    if not tok:
+        tok = str(_state["cfg"].get("share_token") or "").strip()
+    if not tok and host not in ("127.0.0.1", "localhost", "::1"):
+        # 对外监听时必须要有令牌：本地服务本身不做鉴权，
+        # 谁拿到端口就能用你的账号拉作业、交作业。
+        tok = secrets.token_urlsafe(18)
+        _state["cfg"]["share_token"] = tok
+        _state["cfg"].save()
+        print("已自动生成访问令牌（对外监听必须带令牌）。")
+    _SERVICE_TOKEN["value"] = tok
     srv = ThreadingHTTPServer((host, port), Handler)
     _state["srv"] = srv
     url = f"http://{host}:{port}/"
