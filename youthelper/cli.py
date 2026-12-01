@@ -83,6 +83,24 @@ def _save_session(cfg, api, data):
 
 def cmd_login(args):
     cfg = Config()
+    # 只给登录令牌：不需要口令，也不必知道口令
+    token = getattr(args, "authorization", "") or ""
+    if token:
+        from .http import parse_token
+        api = YouTiAPI(base=cfg.get("base_url"))
+        api.login_by_token(token)
+        try:
+            prof = api.profile()
+        except APIError as e:
+            err("登录令牌无效或已过期（别处重新登录就会失效）：%s" % e)
+            return 1
+        cfg["authorization"] = token
+        cfg["account"] = (args.account or parse_token(token).get("account")
+                          or cfg.get("account") or "")
+        cfg["name"] = prof.get("name") or ""
+        cfg.save()
+        ok("已用登录令牌登录：%s" % (cfg["name"] or cfg["account"]))
+        return 0
     account = args.account or cfg.get("account")
     if not account:
         account = input("手机号：").strip()
@@ -377,7 +395,8 @@ def cmd_doctor(args):
 # ----------------------------------------------------------------- Web UI
 def cmd_web(args):
     from .webapp import serve
-    serve(host=args.host, port=args.port, open_browser=not args.no_browser)
+    serve(host=args.host, port=args.port, open_browser=not args.no_browser,
+          token=getattr(args, "token", None))
     return 0
 
 
@@ -410,6 +429,7 @@ def build_parser():
     s.add_argument("--password", help="口令（不传则交互输入）")
     s.add_argument("--remember", action="store_true", help="记住口令")
     s.add_argument("--no-saved-password", action="store_true", help="忽略已保存的口令")
+    s.add_argument("--authorization", help="直接用登录令牌登录（不需要口令）")
     s.set_defaults(func=cmd_login)
 
     s = sub.add_parser("whoami", help="查看当前账号与待办统计")
@@ -474,6 +494,7 @@ def build_parser():
     s = sub.add_parser("web", help="启动本地网页界面")
     s.add_argument("--host", default="127.0.0.1")
     s.add_argument("--port", type=int, default=8770)
+    s.add_argument("--token", default="", help="访问令牌：设了之后所有接口都要带这个令牌")
     s.add_argument("--no-browser", action="store_true")
     s.set_defaults(func=cmd_web)
 
