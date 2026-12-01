@@ -78,12 +78,18 @@ $('#modal-cancel').onclick = () => closeModal(false);
 $('#connect-btn').onclick = async () => {
   const addr = ($('#connect-addr').value || '').trim();
   if (addr) { try { localStorage.setItem('yh-api-base', addr); } catch (e) { /* 忽略 */ } }
+  const tk = ($('#connect-token').value || '').trim();
+  try {
+    if (tk) localStorage.setItem('yh-token', tk);
+    else localStorage.removeItem('yh-token');
+  } catch (e) { /* 忽略 */ }
   apiBaseReady = false;
   const info = await connectService();
   if (info) { toast('已连接', 'ok'); restoreSession(); }
   else toast('还是连不上，请确认程序已经启动', 'err');
 };
 try { $('#connect-addr').value = localStorage.getItem('yh-api-base') || 'http://127.0.0.1:8770'; } catch (e) { /* 忽略 */ }
+try { if ($('#connect-token')) $('#connect-token').value = localStorage.getItem('yh-token') || ''; } catch (e) { /* 忽略 */ }
 // 服务端设了访问令牌时，网址上带 ?token=xxx 就能连上（界面不暴露这个概念）
 try {
   const q = new URLSearchParams(location.search);
@@ -107,11 +113,12 @@ const LOCAL_PORTS = [8770, 8771, 8772, 8780];
 let apiBase = '';
 let apiBaseReady = false;
 
-function showConnect(on, msg) {
+function showConnect(on, msg, title) {
   const el = $('#connect');
   if (!el) return;
   el.hidden = !on;
   if (msg) $('#connect-msg').textContent = msg;
+  if (title) $('#connect-title').textContent = title;
 }
 
 async function ping(base) {
@@ -157,7 +164,10 @@ async function connectService() {
     }
   }
   apiBaseReady = true;
-  showConnect(true, '没有找到正在运行的「优题助手」。请先启动它，然后点下面的按钮连接。');
+  showConnect(true,
+    '没有找到正在运行的「优题助手」。电脑关机或程序没启动时，这里当然用不了 —— ' +
+    '把电脑打开、运行一下「优题助手」，再点「重新连接」。',
+    '优题助手还没运行');
   return null;
 }
 
@@ -177,7 +187,7 @@ async function api(action, payload = {}) {
     });
   } catch (e) {
     apiBaseReady = false;
-    showConnect(true, '连接断开了。请确认「优题助手」还在运行，然后点下面的按钮重连。');
+    showConnect(true, '连接断开了。请确认「优题助手」还在运行，然后点「重新连接」。', '连接断开了');
     throw new Error('连接不上本机服务，请确认程序仍在运行');
   }
   let data;
