@@ -1,0 +1,123 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>优题助手 · 优题网作业答案提取与自动作答</title>
+<link rel="stylesheet" href="styles.css">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'><path d='M30 5c0 14-5 26-17 32C13 24 19 12 30 5z' fill='%2317d8cd'/><path d='M34 5c0 14 5 26 17 32C51 24 45 12 34 5z' fill='%230fb3ab'/></svg>">
+</head>
+<body>
+
+<div class="app">
+  <!-- 顶部导航：布局与优题网官网一致（logo 左 / 导航居中偏右 / 用户胶囊在右） -->
+  <header class="topnav">
+    <div class="brand">
+      <span class="logo">
+        <svg viewBox="0 0 64 64" width="30" height="30" aria-hidden="true">
+          <path d="M30 5c0 14-5 26-17 32C13 24 19 12 30 5z" fill="#17d8cd"/>
+          <path d="M34 5c0 14 5 26 17 32C51 24 45 12 34 5z" fill="#0fb3ab"/>
+        </svg>
+      </span>
+      <span class="brand-name">优题助手</span>
+      <span class="brand-div"></span>
+      <span class="brand-slogan">用优题 · 考优务！</span>
+    </div>
+
+    <nav class="nav" id="nav">
+      <button class="nav-btn" data-view="home">首页</button>
+      <button class="nav-btn" data-view="homework">我的作业<span class="nav-badge" id="badge-hw" hidden>0</span></button>
+      <button class="nav-btn" data-view="library">题库试卷</button>
+      <button class="nav-btn" data-view="settings">设置</button>
+    </nav>
+
+    <div class="nav-right" id="nav-right">
+      <span class="chip" id="tts-badge" hidden></span>
+      <span class="chip" id="account-chip" hidden>
+        <span class="dot off"></span><span id="account-name">未登录</span>
+      </span>
+      <button class="btn icon ghost" id="theme-btn" title="切换主题 (T)">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/></svg>
+      </button>
+    </div>
+  </header>
+
+  <!-- 页面标题条 -->
+  <div class="pagehead" id="pagehead">
+    <div class="pagehead-text">
+      <h1 id="page-title">首页</h1>
+      <p id="page-desc"></p>
+    </div>
+    <div id="topbar-extra" class="hstack"></div>
+  </div>
+
+  <main class="content" id="view"></main>
+
+  <footer class="foot">
+    只读取你本人账号的数据，不修改官方 App、不绕过任何权限。登录信息只保存在这台电脑上。
+  </footer>
+</div>
+
+<div class="scrim" id="scrim"></div>
+
+<aside class="drawer" id="drawer">
+  <div class="drawer-head">
+    <h3 id="drawer-title">答案速查</h3>
+    <button class="btn sm ghost" id="drawer-copy">复制全部</button>
+    <button class="btn icon ghost" id="drawer-close">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6L6 18M6 6l12 12"/></svg>
+    </button>
+  </div>
+  <div class="drawer-body" id="drawer-body"></div>
+</aside>
+
+<div class="modal" id="modal">
+  <h3 id="modal-title"></h3>
+  <div id="modal-text"></div>
+  <div class="actions">
+    <button class="btn ghost" id="modal-cancel">取消</button>
+    <button class="btn primary" id="modal-ok">确定</button>
+  </div>
+</div>
+
+<!-- 提交进度：后台跑完整条链路（合成语音 → 提交 → 取分），这里只回显进度 -->
+<div class="progress-box" id="progress" hidden>
+  <div class="progress-card">
+    <h3 id="progress-title">正在提交</h3>
+    <div class="progress-sub">正在向优题网提交作答并等待官方语音评分，通常需要 1～3 分钟，请勿关闭本页面。</div>
+    <div class="progress-bar"><i id="progress-fill"></i></div>
+    <div class="progress-msg" id="progress-msg">正在启动…</div>
+    <div class="progress-step" id="progress-step"></div>
+    <div class="actions">
+      <button class="btn ghost" id="progress-cancel">取消</button>
+    </div>
+  </div>
+</div>
+
+<!-- 连不上本机服务时的引导页（页面本身可以放在 GitHub Pages 上） -->
+<div class="connect-box" id="connect" hidden>
+  <div class="connect-card">
+    <span class="logo lg">
+      <svg viewBox="0 0 64 64" width="46" height="46" aria-hidden="true">
+        <path d="M30 5c0 14-5 26-17 32C13 24 19 12 30 5z" fill="#17d8cd"/>
+        <path d="M34 5c0 14 5 26 17 32C51 24 45 12 34 5z" fill="#0fb3ab"/>
+      </svg>
+    </span>
+    <h3>还没有连接到优题助手</h3>
+    <p id="connect-msg">请先在这台电脑上启动「优题助手」，然后点下面的按钮连接。</p>
+    <div class="field">
+      <label for="connect-addr">服务地址</label>
+      <input id="connect-addr" placeholder="http://127.0.0.1:8770">
+    </div>
+    <div class="actions">
+      <button class="btn primary" id="connect-btn">连接</button>
+    </div>
+    <div class="faint small">数据始终留在你自己的电脑上，这个页面只是操作界面。</div>
+  </div>
+</div>
+
+<div class="toast-wrap" id="toasts"></div>
+
+<script src="app.js"></script>
+</body>
+</html>
