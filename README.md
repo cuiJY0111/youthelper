@@ -27,7 +27,10 @@
 1. 给那个 GitHub App 加权限：Settings → Applications → Installed GitHub Apps → Configure →
    Repository permissions 里勾上 **Workflows**（Read and write）→ Save；
 2. 或者用仓库的网页编辑器手动新建 `.github/workflows/pages.yml`，
-   再到 Settings → Pages 把 Source 选成 **GitHub Actions**。
+   再到 Settings → Pages 把 Source 选成 **GitHub Actions**（这一步要先做，工作流自己建不了站点）。
+
+工作流里 `actions/configure-pages@v5` 必须带 `with: enablement: true`（默认是 false，不会自动建站）；
+建好站点后到 Actions 页点「Run workflow」跑一次即可发布。
 
 发布到自己域名后，记得把 `youthelper/webapp.py` 里 `_cors_origin()` 的白名单加上你的域名，
 否则浏览器会以跨域为由拦掉页面连本机服务（默认已放行 `https://cuijy0111.github.io`）。
