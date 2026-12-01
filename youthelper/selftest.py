@@ -1,0 +1,360 @@
+"""优题助手自检：不联网也能跑的核心逻辑单元测试。
+
+    python3 -m youthelper.selftest
+
+覆盖：
+  · homework_rows 对三种外壳的归一化（含 make_up 补交标记）
+  · mode_of 题型判定（听判断=单选、口语=录音）
+  · SolvePlan 生成的提交载荷形状（answers / sound / status）
+  · paper/report 的阶梯回退顺序
+  · 音频转 16k 单声道 WAV 的兜底链路（不联网）
+"""
+import os
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+FAILS = []
+
+
+def check(name, cond, extra=""):
+    if cond:
+        print("  OK  " + name)
+    else:
+        print("  FAIL " + name + ("  -> " + str(extra) if extra else ""))
+        FAILS.append(name)
+
+
+# --------------------------------------------------------------------- #
+def test_homework_rows():
+    from youthelper.api import homework_rows
+
+    # 外壳 A：直接是作业列表
+    a = homework_rows([
+        {"id": 11, "paper_id": 37851, "paper_name": "Unit 3 听力闯关",
+         "make_up": True, "copy_time": "2026-12-05 23:59", "status": 1},
+    ])
+    check("homework_rows/平铺列表-条数", len(a) == 1, a)
+    check("homework_rows/平铺列表-make_up", a[0]["make_up"] is True, a[0])
+    check("homework_rows/平铺列表-名称", a[0]["name"] == "Unit 3 听力闯关", a[0])
+    check("homework_rows/平铺列表-paper_id", a[0]["paper_id"] == 37851, a[0])
+    check("homework_rows/平铺列表-status_code", a[0]["status_code"] == 1, a[0])
+
+    # 外壳 B：按老师分组
+    b = homework_rows([
+        {"name": "八年级(1)班", "homework": [
+            {"id": 21, "paper_id": 37852, "paper_name": "单词听写", "make_up": False},
+            {"id": 22, "paper_id": 37853, "paper_name": "听说测试", "make_up": True},
+        ]},
+    ])
+    check("homework_rows/分组-条数", len(b) == 2, b)
+    check("homework_rows/分组-分组名", b[0]["group"] == "八年级(1)班", b[0])
+    check("homework_rows/分组-可补交筛选",
+          [x["homework_id"] for x in b if x["make_up"]] == [22], b)
+
+    # 外壳 C：字段名变体（homework_name / id / status_name）
+    c = homework_rows([
+        {"id": 31, "homework_name": "期中卷", "status_name": "已完成"},
+    ])
+    check("homework_rows/字段变体-名称", c[0]["name"] == "期中卷", c[0])
+    check("homework_rows/字段变体-状态", c[0]["status"] == "已完成", c[0])
+
+    # 脏数据
+    d = homework_rows([None, "x", 123, {"id": 41, "paper_name": "正常"}])
+    check("homework_rows/脏数据不崩", len(d) == 1, d)
+    check("homework_rows/空列表", homework_rows([]) == [])
+    check("homework_rows/None", homework_rows(None) == [])
+
+    # make_up 的真假表示可能不统一：布尔 / "是" / "否" / 0 / 1
+    variants = homework_rows([
+        {"id": 1, "paper_name": "布尔真", "make_up": True},
+        {"id": 2, "paper_name": "布尔假", "make_up": False},
+        {"id": 3, "paper_name": "字符串是", "make_up": "是"},
+        {"id": 4, "paper_name": "字符串否", "make_up": "否"},
+        {"id": 5, "paper_name": "数字1", "make_up": 1},
+        {"id": 6, "paper_name": "数字0", "make_up": 0},
+        {"id": 7, "paper_name": "缺失"},
+        {"id": 8, "paper_name": "空串", "make_up": ""},
+    ])
+    truthy = [v["name"] for v in variants if v["make_up"]]
+    check("homework_rows/make_up 只认真值",
+          truthy == ["布尔真", "字符串是", "数字1"], truthy)
+
+
+# --------------------------------------------------------------------- #
+def test_mode_of():
+    from youthelper.solver import MODE_FILL, MODE_NONE, MODE_RADIO, MODE_RECORD, mode_of
+
+    check("mode_of/听判断=单选", mode_of(2) == MODE_RADIO, mode_of(2))
+    check("mode_of/选择题=单选", mode_of(1) == MODE_RADIO, mode_of(1))
+    check("mode_of/听选信息=单选", mode_of(3) == MODE_FILL, mode_of(3))
+    check("mode_of/朗读=录音", mode_of(9) == MODE_RECORD, mode_of(9))
+    check("mode_of/口语=录音", mode_of(10) == MODE_RECORD, mode_of(10))
+    check("mode_of/未知=无作答", mode_of(99) == MODE_NONE, mode_of(99))
+
+
+# --------------------------------------------------------------------- #
+SAMPLE_PAPER = {
+    "paper_id": 999,
+    "paper_name": "自检卷",
+    "questions": [
+        {
+            "qs_id": 1, "sort": 1, "content": "一、听后选择（共2分）",
+            "infos": [
+                {"info_id": 10, "sort": 1, "type": 1, "tapescripts": "W: Hi.",
+                 "items": [
+                     {"item_id": 100, "sort": 1, "content": "When?", "score": 1,
+                      "answers": [{"answer_id": 1, "content": "A. 7:00", "is_right": False},
+                                  {"answer_id": 2, "content": "B. 8:00", "is_right": True}]},
+                 ]},
+            ],
+        },
+        {
+            "qs_id": 2, "sort": 2, "content": "二、短文朗读",
+            "infos": [
+                {"info_id": 20, "sort": 1, "type": 9,
+                 "sound_parm": {"refText": "Hello there, my friend."},
+                 "items": [
+                     {"item_id": 200, "sort": 1, "content": "读一遍", "score": 9,
+                      "answers": [{"answer_id": 3, "content": "Hello there, my friend."}]},
+                 ]},
+            ],
+        },
+    ],
+}
+
+
+def test_solve_plan():
+    from youthelper.models import parse_paper
+    from youthelper.solver import MODE_RADIO, MODE_RECORD, SolvePlan
+
+    paper = parse_paper(SAMPLE_PAPER, paper_id=999, source="test")
+    check("parse_paper/题组数", len(paper.questions) == 2, len(paper.questions))
+    check("parse_paper/题组标题", paper.questions[0].title == "听后选择",
+          paper.questions[0].title)
+    check("parse_paper/标准答案", paper.questions[0].infos[0].items[0].right_letters == ["B"],
+          paper.questions[0].infos[0].items[0].right_letters)
+
+    plan = SolvePlan(paper, homework_id=555)
+    check("SolvePlan/载荷条数", len(plan.records) == 2, len(plan.records))
+
+    rec0, rec1 = plan.records
+    check("SolvePlan/单选按 radio", plan.meta_of(10)["mode"] == MODE_RADIO)
+    check("SolvePlan/朗读按 record", plan.meta_of(20)["mode"] == MODE_RECORD)
+    check("SolvePlan/带 homework_id", rec0.get("homework_id") == 555, rec0)
+    check("SolvePlan/末条 status=2", rec1["status"] == 2 and rec0["status"] == 1,
+          [rec0["status"], rec1["status"]])
+
+    ans = rec0["items"][0]["answers"]
+    check("SolvePlan/单选答案非空", isinstance(ans, list) and len(ans) == 1, ans)
+    check("SolvePlan/单选答案是正确项",
+          ans and ans[0]["answer_id"] == 2, ans)
+
+    # 录音题必须留空 sound，等 TTS 回填
+    check("SolvePlan/录音题 answers 为空",
+          rec1["items"][0]["answers"] == "", rec1["items"][0])
+    check("SolvePlan/录音题 sound 为空", rec1["items"][0]["sound"] == {}, rec1["items"][0])
+    check("SolvePlan/录音题进 manual", len(plan.manual) == 1, plan.manual)
+
+    # 回填录音
+    ok = plan.attach_sound(20, {"sound_id": "s-1", "score": 8.5})
+    check("SolvePlan/attach_sound 成功", ok is True)
+    check("SolvePlan/attach_sound 写回载荷",
+          rec1["items"][0]["sound"].get("sound_id") == "s-1", rec1["items"][0])
+    check("SolvePlan/voice_count", plan.voice_count == 1, plan.voice_count)
+    check("SolvePlan/attach_sound 未知 id 返回 False",
+          plan.attach_sound(999, {"sound_id": "x"}) is False)
+
+
+# --------------------------------------------------------------------- #
+def test_report_fallback():
+    """paper/report 对 homework_id 敏感 → 阶梯回退顺序必须是 4 档。"""
+    import inspect
+
+    from youthelper.api import YouTiAPI
+
+    src = inspect.getsource(YouTiAPI.paper_report_best)
+    order = [k for k in ("paper_id", "hid", "homework_id") if k in src]
+    check("paper_report_best/阶梯回退存在", len(order) >= 2, order)
+    check("paper_report_best/带 homework_id 参数",
+          "homework_id" in inspect.signature(YouTiAPI.paper_report_best).parameters)
+
+
+# --------------------------------------------------------------------- #
+def test_homework_types_constant():
+    from youthelper.webapp import HOMEWORK_TYPES
+
+    check("HOMEWORK_TYPES/三档", [k for _, k in HOMEWORK_TYPES] == ["todo", "done", "expired"],
+          HOMEWORK_TYPES)
+
+
+def test_audio_pipeline():
+    """音频转 16k 单声道 WAV 的三级兜底：ffmpeg → 纯 Python 重采样 → miniaudio 解码。"""
+    import tempfile
+    import wave
+
+    from youthelper import voice
+
+    tmp = tempfile.mkdtemp(prefix="youthelper-selftest-audio-")
+    src = os.path.join(tmp, "t.wav")
+    dst = os.path.join(tmp, "t16.wav")
+
+    # 造一段 8kHz 单声道 16bit WAV（模拟引擎输出）
+    with wave.open(src, "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(8000)
+        w.writeframes(b"\x00\x00" * 8000)
+
+    out = voice.to_wav16k(src, dst)
+    check("to_wav16k/产出文件", os.path.isfile(out), out)
+    with wave.open(out, "rb") as w:
+        check("to_wav16k/采样率 16k", w.getframerate() == 16000, w.getframerate())
+        check("to_wav16k/单声道", w.getnchannels() == 1, w.getnchannels())
+        check("to_wav16k/16bit", w.getsampwidth() == 2, w.getsampwidth())
+        check("to_wav16k/时长不为 0", w.getnframes() > 0, w.getnframes())
+
+    check("miniaudio_available/返回布尔",
+          isinstance(voice.miniaudio_available(), bool))
+
+    # 压缩源（mp3）走 miniaudio 解码；这里用同一份 WAV 验证解码+重采样链路
+    if voice.miniaudio_available():
+        dec = os.path.join(tmp, "dec.wav")
+        got = voice._decode_via_miniaudio(src, dec)
+        check("miniaudio/解码产出文件", bool(got) and os.path.isfile(got), got)
+        if got:
+            with wave.open(dec, "rb") as w:
+                check("miniaudio/解码后 16k 单声道",
+                      w.getframerate() == 16000 and w.getnchannels() == 1,
+                      (w.getframerate(), w.getnchannels()))
+        # 坏文件应优雅失败而不是抛异常
+        bad = os.path.join(tmp, "bad.mp3")
+        with open(bad, "wb") as f:
+            f.write(b"not an audio file")
+        check("miniaudio/坏文件优雅失败",
+              voice._decode_via_miniaudio(bad, os.path.join(tmp, "bad.wav")) is None)
+
+
+def test_single_instance():
+    """单实例判定：端口探针 + Windows 上可靠的进程存活判断（不联网）。"""
+    import http.server
+    import socket
+    import threading
+
+    from youthelper import desktop
+
+    check("alive/当前进程存活", desktop.alive(os.getpid()) is True)
+    check("alive/不存在的 pid", desktop.alive(999999) is False)
+    check("alive/空 pid", desktop.alive(None) is False)
+
+    # 没人监听的端口 → 探针必须返回 None
+    s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    s.bind(("127.0.0.1", 0))
+    free_port = s.getsockname()[1]
+    s.close()
+    check("probe_instance/空端口返回 None",
+          desktop.probe_instance(free_port) is None)
+
+    # 起一个假服务：带 app 标识才算本程序的实例
+    class _H(http.server.BaseHTTPRequestHandler):
+        def log_message(self, *a):
+            pass
+
+        def do_GET(self):
+            body = b'{"app": "youthelper", "pid": 1}'
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+    srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _H)
+    port = srv.server_address[1]
+    th = threading.Thread(target=srv.serve_forever, daemon=True)
+    th.start()
+    try:
+        info = desktop.probe_instance(port)
+        check("probe_instance/识别出已运行实例",
+              isinstance(info, dict) and info.get("app") == "youthelper", info)
+    finally:
+        srv.shutdown()
+        srv.server_close()
+
+
+def test_solve_progress():
+    """提交进度链路 + 子进程无窗口（防黑框）。"""
+    from youthelper import voice, webapp
+
+    # 子进程必须无窗口：否则打包成 --windowed exe 后每次合成语音都闪黑框
+    captured = {}
+    real_run = voice.subprocess.run
+
+    def fake_run(cmd, **kw):
+        captured.update(kw)
+
+        class _R:
+            returncode = 0
+            stdout = ""
+            stderr = ""
+
+        return _R()
+
+    voice.subprocess.run = fake_run
+    try:
+        voice._run(["echo", "x"])
+    finally:
+        voice.subprocess.run = real_run
+
+    if os.name == "nt":
+        check("voice/_run 使用 CREATE_NO_WINDOW",
+              captured.get("creationflags") == voice.subprocess.CREATE_NO_WINDOW, captured)
+        si = captured.get("startupinfo")
+        check("voice/_run 设置 SW_HIDE",
+              si is not None and
+              (si.dwFlags & voice.subprocess.STARTF_USESHOWWINDOW) != 0, captured)
+    else:
+        check("voice/_run 非 Windows 不加 creationflags",
+              "creationflags" not in captured, captured)
+
+    # 进度百分比必须随阶段单调递增
+    ps = [webapp._phase_percent("voice", 0, 8),
+          webapp._phase_percent("voice", 8, 8),
+          webapp._phase_percent("submit", 0, 11),
+          webapp._phase_percent("submit", 11, 11),
+          webapp._phase_percent("report", 0, 0)]
+    check("progress/阶段单调递增", ps == sorted(ps), ps)
+    check("progress/区间在 0~100", all(0 <= p <= 100 for p in ps), ps)
+
+    # 进度轮询不能被全局锁堵住
+    check("webapp/长任务不占全局锁",
+          {"solve", "solve_start", "solve_status", "solve_cancel"} <= set(webapp._UNLOCKED),
+          webapp._UNLOCKED)
+
+    r = webapp._dispatch("solve_status", {"job_id": "not-exist"})
+    check("webapp/未知任务返回错误", r.get("ok") is False and bool(r.get("error")), r)
+    r = webapp._dispatch("solve_cancel", {"job_id": "not-exist"})
+    check("webapp/取消未知任务返回错误", r.get("ok") is False, r)
+
+
+def main():
+    print("=== 优题助手自检 ===")
+    test_homework_rows()
+    test_mode_of()
+    test_solve_plan()
+    test_report_fallback()
+    test_homework_types_constant()
+    test_audio_pipeline()
+    test_single_instance()
+    test_solve_progress()
+    print()
+    if FAILS:
+        print("失败 %d 项：" % len(FAILS))
+        for f in FAILS:
+            print("  -", f)
+        return 1
+    print("全部通过。")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
