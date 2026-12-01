@@ -180,7 +180,7 @@ def probe_instance(port, host="127.0.0.1"):
 
 
 # --------------------------------------------------------------------- 主体
-def launch(host="127.0.0.1", port=None, open_browser=True, quiet=False):
+def launch(host="127.0.0.1", port=None, open_browser=True, quiet=False, token=None):
     """启动本地服务并打开浏览器。返回退出码。"""
     import webbrowser
 
@@ -218,7 +218,7 @@ def launch(host="127.0.0.1", port=None, open_browser=True, quiet=False):
     log(f"启动 {url} (pid={os.getpid()})")
 
     try:
-        serve(host=host, port=port, open_browser=open_browser)
+        serve(host=host, port=port, open_browser=open_browser, token=token)
     except OSError as e:
         show_error("优题助手启动失败", f"无法监听 {url}\n\n{e}\n\n"
                                      f"请换一个端口重试，或关闭占用该端口的程序。")
