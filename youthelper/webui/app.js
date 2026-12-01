@@ -84,6 +84,12 @@ $('#connect-btn').onclick = async () => {
   else toast('还是连不上，请确认程序已经启动', 'err');
 };
 try { $('#connect-addr').value = localStorage.getItem('yh-api-base') || 'http://127.0.0.1:8770'; } catch (e) { /* 忽略 */ }
+// 服务端设了访问令牌时，网址上带 ?token=xxx 就能连上（界面不暴露这个概念）
+try {
+  const q = new URLSearchParams(location.search);
+  const t = (q.get('token') || '').trim();
+  if (t) localStorage.setItem('yh-token', t);
+} catch (e) { /* 忽略 */ }
 $('#progress-cancel').onclick = async () => {
   const id = solveJobId;
   if (!id) return;
@@ -158,11 +164,15 @@ async function connectService() {
 /* ------------------------------------------------------------- 网络 */
 async function api(action, payload = {}) {
   if (!apiBaseReady) await connectService();
+  const headers = { 'Content-Type': 'application/json' };
+  // 服务设了访问令牌时必须带上（令牌从网址 ?token= 读进来后存在本地）
+  const svcToken = (localStorage.getItem('yh-token') || '').trim();
+  if (svcToken) headers['X-YH-Token'] = svcToken;
   let res;
   try {
     res = await fetch((apiBase || '') + '/api/action', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers,
       body: JSON.stringify({ action, ...payload }),
     });
   } catch (e) {
