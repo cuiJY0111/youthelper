@@ -336,6 +336,112 @@ def test_solve_progress():
     check("webapp/取消未知任务返回错误", r.get("ok") is False, r)
 
 
+def test_security_basics():
+    """凭证落盘加密、访问令牌校验、令牌登录。"""
+    import json
+    import tempfile
+    from youthelper import config as cfgmod
+    from youthelper import webapp
+    from youthelper.api import APIError
+    from youthelper.http import parse_token
+
+    # 1) 登录令牌能解析（里面就是明文口令，这是优题网自己的机制）
+    tok = "c3R1ZGVudDoxMjI4MTUwMzphYmM6cGhvbmU6MTc5NjA0NDg0NA=="
+    info = parse_token(tok)
+    check("security/令牌能解析出账号", info.get("account") == "12281503", info)
+    check("security/令牌解析出登录方式", info.get("mode") == "phone", info)
+
+    old_home = os.environ.get("YOUTHELPER_HOME")
+    with tempfile.TemporaryDirectory() as td:
+        os.environ["YOUTHELPER_HOME"] = td
+        try:
+            # 2) DPAPI 往返
+            if cfgmod._dpapi_available():
+                blob = cfgmod.protect_secret("口令-测试")
+                check("security/DPAPI 能加密", bool(blob) and blob.startswith("dpapi:"), blob[:24])
+                check("security/DPAPI 能解密", cfgmod.unprotect_secret(blob) == "口令-测试")
+                check("security/坏密文解不出", cfgmod.unprotect_secret("dpapi:bm90LXZhbGlk") == "")
+            else:
+                check("security/非 Windows 不走 DPAPI", cfgmod.protect_secret("x") == "")
+
+            # 3) 存盘不落明文口令
+            path = os.path.join(td, "config.json")
+            c = cfgmod.Config(path)
+            c["account"] = "12281503"
+            c["password"] = "口令-测试"
+            c["authorization"] = tok
+            c.save()
+            with open(path, encoding="utf-8") as f:
+                raw = f.read()
+            if cfgmod._dpapi_available():
+                check("security/口令不以明文落盘", "口令-测试" not in raw, raw[:160])
+                check("security/密文确实落盘", "password_enc" in raw and "dpapi:" in raw)
+            else:
+                check("security/非 Windows 保留明文", "口令-测试" in raw)
+            c2 = cfgmod.Config(path)
+            check("security/读回口令一致", c2.get("password") == "口令-测试", c2.get("password"))
+            check("security/读回令牌一致", c2.get("authorization") == tok)
+
+            # 4) 老配置（明文）自动迁移成密文
+            legacy = os.path.join(td, "legacy.json")
+            with open(legacy, "w", encoding="utf-8") as f:
+                json.dump({"account": "12281503", "password": "老口令",
+                           "authorization": tok}, f, ensure_ascii=False)
+            c3 = cfgmod.Config(legacy)
+            check("security/老配置仍能读到口令", c3.get("password") == "老口令", c3.get("password"))
+            if cfgmod._dpapi_available():
+                with open(legacy, encoding="utf-8") as f:
+                    raw2 = f.read()
+                check("security/老配置被迁移成密文",
+                      "老口令" not in raw2 and "password_enc" in raw2, raw2[:160])
+
+            # 5) 令牌登录：令牌无效要报错，不能把垃圾写进配置
+            class _FakeAPI:
+                def __init__(self, base=None, ua=None):
+                    self.http = type("H", (), {"set_auth": lambda s, t: None})()
+
+                def login_by_token(self, t):
+                    pass
+
+                def profile(self):
+                    raise APIError("登录状态已失效")
+
+            real_api = webapp.YouTiAPI
+            webapp.YouTiAPI = _FakeAPI
+            try:
+                webapp.action_login("", "", False, "not-a-real-token")
+                check("security/无效令牌登录被拒", False, "没有抛错")
+            except APIError:
+                check("security/无效令牌登录被拒", True)
+            finally:
+                webapp.YouTiAPI = real_api
+        finally:
+            if old_home is None:
+                os.environ.pop("YOUTHELPER_HOME", None)
+            else:
+                os.environ["YOUTHELPER_HOME"] = old_home
+
+    # 6) 服务访问令牌校验
+    class _H:
+        def __init__(self, headers=None, path="/api/action"):
+            self.headers = headers or {}
+            self.path = path
+
+    old_tok = webapp._SERVICE_TOKEN.get("value")
+    try:
+        webapp._SERVICE_TOKEN["value"] = ""
+        check("security/没设令牌时放行", webapp._service_token_ok(_H()) is True)
+        webapp._SERVICE_TOKEN["value"] = "s3cret"
+        check("security/设了令牌后不带就拦", webapp._service_token_ok(_H()) is False)
+        check("security/带对令牌放行",
+              webapp._service_token_ok(_H({"X-YH-Token": "s3cret"})) is True)
+        check("security/带错令牌拦", webapp._service_token_ok(_H({"X-YH-Token": "x"})) is False)
+        check("security/网址参数带令牌放行",
+              webapp._service_token_ok(_H({}, "/api/action?token=s3cret")) is True)
+    finally:
+        webapp._SERVICE_TOKEN["value"] = old_tok
+
+
 def main():
     print("=== 优题助手自检 ===")
     test_homework_rows()
@@ -346,6 +452,7 @@ def main():
     test_audio_pipeline()
     test_single_instance()
     test_solve_progress()
+    test_security_basics()
     print()
     if FAILS:
         print("失败 %d 项：" % len(FAILS))
