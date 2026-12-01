@@ -97,7 +97,7 @@ $('#progress-cancel').onclick = async () => {
 /* ------------------------------------------------------------- 连接本机服务 */
 /* 界面可以放在 GitHub Pages 上，数据仍然来自你电脑上运行的「优题助手」。
    同源打开时地址为空；分开跑时自动找本机的几个端口。 */
-const LOCAL_PORTS = [8770, 8771, 8772];
+const LOCAL_PORTS = [8770, 8771, 8772, 8780];
 let apiBase = '';
 let apiBaseReady = false;
 
@@ -135,6 +135,11 @@ async function connectService() {
   const cands = [];
   if (saved) cands.push(saved);
   for (const p of LOCAL_PORTS) cands.push('http://127.0.0.1:' + p);
+  // 页面本身也跑在本机时，把页面所在端口一并试一遍（例如用静态服务器预览）
+  if (location.hostname === '127.0.0.1' || location.hostname === 'localhost') {
+    const here = 'http://' + location.hostname + ':' + (location.port || '80');
+    if (cands.indexOf(here) < 0) cands.push(here);
+  }
   for (const b of cands) {
     const info = await ping(b);
     if (info) {
@@ -185,7 +190,7 @@ $('#theme-btn').onclick = () => {
 /* ------------------------------------------------------------- 导航 */
 const TITLES = { home: '首页', homework: '我的作业', library: '题库试卷', paper: '试卷详情', settings: '设置', login: '登录' };
 const DESCS = {
-  home: '拉取老师布置的听说作业，提取试题、听力原文与标准答案；口语题合成录音后交给优题网官方引擎评分。',
+  home: '拉取老师布置的听说作业，提取试题、听力原文与标准答案；口语题合成录音后交给优题网官方评分服务打分。',
   homework: '沿用官方 App 的四个页签：未完成 / 补交 / 已完成 / 已过期，并可在作业与模拟考试之间切换。',
   library: '公开题库直接查看题目、标准答案与范文音频，无需作业权限。',
   paper: '试题、听力原文、标准答案，以及每道口语题的语音评分明细。',
@@ -233,8 +238,8 @@ function viewLogin(account = '', remember = false) {
       </div>
       <div class="stack">
         <div class="field">
-          <label for="acc">手机号</label>
-          <input id="acc" placeholder="老师发的手机号" autocomplete="username" value="${esc(account)}">
+          <label for="acc">账号</label>
+          <input id="acc" placeholder="老师发的账号或手机号" autocomplete="username" value="${esc(account)}">
         </div>
         <div class="field">
           <label for="pwd">密码</label>
@@ -288,7 +293,7 @@ async function viewHome() {
         <div class="hero-inner">
           <div class="hero-text">
             <h2>优题网作业 · 一键<em>提取答案</em></h2>
-            <p>题目、听力原文、标准答案与范文音频全部提取；口语题用 TTS 合成录音，交给优题网官方讯飞引擎评分。</p>
+            <p>题目、听力原文、标准答案与范文音频全部提取；口语题先合成标准录音，再交给优题网官方评分服务打分。</p>
             <div class="hero-tags">
               <span class="hero-tag">客观题自动作答</span>
               <span class="hero-tag accent">口语自动评分</span>
@@ -466,7 +471,7 @@ async function viewHomework(cat) {
 async function quickSolve(h) {
   if (!h.paper_id) { toast('该作业没有关联试卷', 'err'); return; }
   if (!await confirmDialog('自动作答并提交',
-      `将向优题网提交《${h.name}》的客观题标准答案。\n口语与朗读题会先用 TTS 合成录音，再交给优题网官方语音引擎评分。\n提交过程中会显示进度条，通常需要 1～3 分钟。`,
+      `将向优题网提交《${h.name}》的客观题标准答案。\n口语与朗读题会先合成标准录音，再交给优题网官方评分服务打分。\n提交过程中会显示进度条，通常需要 1～3 分钟。`,
       '提交')) return;
   runSolve({ paper_id: h.paper_id, homework_id: h.homework_id });
 }
@@ -592,7 +597,7 @@ function renderPaper() {
           ${i.audio ? `<div class="audio-bar">${ICON.audio}<audio controls preload="none" src="${esc(i.audio)}"></audio></div>` : ''}
           ${i.tapescripts ? `<details open><summary>${/朗读/.test(i.type_name) ? '朗读文本' : '听力原文'}</summary><div class="script">${esc(i.tapescripts)}</div></details>` : ''}
           ${(i.ref_text && i.ref_text !== i.tapescripts) ? `<details><summary>参考文本</summary><div class="ref">${esc(i.ref_text)}</div></details>` : ''}
-          ${i.speak_text ? `<details class="voice"><summary>🎙 将用 TTS 合成这段语音（${i.speak_text.length} 字）</summary>
+          ${i.speak_text ? `<details class="voice"><summary>🎙 将合成这段录音（${i.speak_text.length} 字）</summary>
             <div class="ref" style="margin-top:8px">${esc(i.speak_text)}</div></details>` : ''}
           ${i.items.map(it => `
             <div style="margin-top:12px;padding-top:12px;border-top:1px dashed var(--line-soft)">
@@ -676,7 +681,7 @@ async function doSolve() {
   const c = state.current;
   if (!c) return;
   if (!await confirmDialog('自动作答并提交',
-      '将向优题网提交这份试卷中客观题的标准答案。\n口语与朗读题会先用 TTS 合成录音，再交给优题网官方语音引擎评分。\n提交过程中会显示进度条，提交后会回读服务端记录并显示成绩。', '提交')) return;
+      '将向优题网提交这份试卷中客观题的标准答案。\n口语与朗读题会先合成标准录音，再交给优题网官方评分服务打分。\n提交过程中会显示进度条，提交后会回读服务端记录并显示成绩。', '提交')) return;
   runSolve({ paper_id: c.paperId, homework_id: c.homeworkId });
 }
 
@@ -932,9 +937,9 @@ function download(content, filename) {
 /* ------------------------------------------------------------- TTS 引擎 */
 /* 界面里只说人话：引擎代号、安装命令、命令行参数一律不出现 */
 const ENGINE_FRIENDLY = {
-  edge:   { name: '在线语音', note: '联网使用，音质最好' },
-  piper:  { name: '离线语音', note: '完全离线使用' },
-  system: { name: '系统语音', note: '电脑自带，不用安装' },
+  edge:   { name: '在线语音合成', note: '联网使用，音质最好' },
+  piper:  { name: '离线语音合成', note: '完全离线使用' },
+  system: { name: '电脑自带语音', note: '系统自带，不用安装' },
   cmd:    { name: '自定义语音', note: '' },
 };
 
@@ -970,7 +975,7 @@ function viewSettings() {
       <div class="desc">登录信息只保存在这台电脑上，不会发给任何第三方。</div>
       <div class="stat-grid">
         <div class="stat"><b style="font-size:18px">${esc(p.name || '—')}</b><span>姓名</span></div>
-        <div class="stat"><b style="font-size:18px">${esc(p.phone || '—')}</b><span>手机号</span></div>
+        <div class="stat"><b style="font-size:18px">${esc(p.phone || '—')}</b><span>账号</span></div>
         <div class="stat"><b style="font-size:18px">${esc(p.school || '—')}</b><span>学校</span></div>
         <div class="stat"><b style="font-size:18px">${esc(p.classes || '—')}</b><span>班级</span></div>
       </div>
@@ -982,7 +987,7 @@ function viewSettings() {
     <div class="card">
       <h3>语音评分</h3>
       <div class="desc">口语题（听后回答 / 听后转述 / 朗读短文）需要上传录音才能得分。
-        工具会先把参考文本合成为标准音频，再交给优题网官方语音引擎评分。</div>
+        工具会先把参考文本合成为标准音频，再交给优题网官方评分服务打分。</div>
       <label class="switch" style="margin-bottom:12px">
         <input type="checkbox" id="tts-on" ${state.tts.useVoice ? 'checked' : ''}>
         自动合成语音并提交（默认开启）
@@ -1025,13 +1030,13 @@ function viewSettings() {
     <div class="card">
       <h3>关于</h3>
       <div class="desc">优题助手 · 只通过优题网公开的学生端接口工作，不修改官方应用、不绕过任何权限控制。</div>
-      <div class="small muted">你的账号数据始终留在本机，语音评分由优题网自己的引擎完成。</div>
+      <div class="small muted">你的账号数据始终留在本机，语音评分由优题网自己的服务完成。</div>
     </div>`;
 
   // 语音引擎列表
   const box = $('#tts-engines');
   box.innerHTML = state.tts.engines.length ? state.tts.engines.map(e => {
-    const f = ENGINE_FRIENDLY[e.name] || { name: '语音引擎', note: '' };
+    const f = ENGINE_FRIENDLY[e.name] || { name: '语音合成方式', note: '' };
     return `
     <label class="switch" style="padding:7px 0">
       <input type="radio" name="tts-be" value="${e.name}" ${state.tts.backend === e.name ? 'checked' : ''}>
@@ -1039,7 +1044,7 @@ function viewSettings() {
         ${e.available ? `<span class="pill ok">可用</span> <span class="faint small">${esc(f.note)}</span>`
                        : `<span class="pill">不可用</span> <span class="faint small">${esc(f.note || '换一个试试')}</span>`}</span>
     </label>`;
-  }).join('') : '<div class="faint small">本机暂时没有可用的语音引擎，口语题将无法得分。</div>';
+  }).join('') : '<div class="faint small">本机暂时没有可用的语音合成方式，口语题将无法得分。</div>';
 
   $$('input[name=tts-be]').forEach(r => r.onchange = () => {
     state.tts.backend = r.value; saveTtsPrefs({ backend: r.value }); refreshTtsBadge();
@@ -1052,7 +1057,7 @@ function viewSettings() {
       const d = await api('doctor');
       const usable = (d.engines || []).filter(e => e.available);
       toast(usable.length ? '语音功能正常，可以给口语题打分'
-                           : '本机暂时没有可用的语音引擎，口语题将无法得分',
+                           : '本机暂时没有可用的语音合成方式，口语题将无法得分',
             usable.length ? 'ok' : 'err');
     } catch (e) { toast(e.message, 'err'); }
   };
@@ -1087,7 +1092,7 @@ document.addEventListener('keydown', e => {
 });
 
 /* ------------------------------------------------------------- 启动 */
-/** 读取本机会话状态：已登录就直接进首页，否则回登录页（并预填手机号）。 */
+/** 读取本机会话状态：已登录就直接进首页，否则回登录页（并预填账号）。 */
 async function restoreSession() {
   let s = null;
   try { s = await api('session'); } catch (e) { /* 服务异常时按未登录处理 */ }
