@@ -421,7 +421,7 @@ background:var(--grad-brand);transition:width .35s var(--ease)}
 /* 连不上本机服务时的引导页（页面本身可以放在 GitHub Pages 上） */
 .connect-box{position:fixed;inset:0;z-index:95;display:flex;align-items:center;
 justify-content:center;background:rgba(48,49,51,.45)}
-.connect-card{width:min(420px,92vw);background:var(--surface);border:1px solid var(--line-soft);
+.connect-card{width:min(460px,92vw);background:var(--surface);border:1px solid var(--line-soft);
 border-radius:var(--r-lg);padding:26px 26px 22px;box-shadow:var(--sh);text-align:center}
 .connect-card .logo{display:inline-flex;margin-bottom:10px}
 .connect-card h3{margin:0 0 8px;font-size:17px}
@@ -429,6 +429,16 @@ border-radius:var(--r-lg);padding:26px 26px 22px;box-shadow:var(--sh);text-align
 .connect-card .field{text-align:left}
 .connect-card .actions{margin-top:16px;display:flex;justify-content:center}
 .connect-card .faint.small{margin-top:14px}
+.connect-card .field{margin-bottom:12px}
+.connect-steps{margin:0 0 18px;padding:0;list-style:none;text-align:left;counter-reset:yhstep}
+.connect-steps li{counter-increment:yhstep;position:relative;padding:8px 0 8px 36px;
+font-size:13.5px;color:var(--fg-2);line-height:1.6;border-bottom:1px dashed var(--line-soft)}
+.connect-steps li:last-child{border-bottom:0}
+.connect-steps li::before{content:counter(yhstep);position:absolute;left:0;top:9px;
+width:22px;height:22px;border-radius:50%;background:var(--grad-brand);color:#fff;
+font-size:12px;font-weight:700;display:flex;align-items:center;justify-content:center}
+.connect-hint{margin:14px 0 0;padding:10px 12px;border-radius:var(--r-sm);
+background:var(--surface-3);color:var(--muted);font-size:12.5px;line-height:1.65;text-align:left}
 
 .toast-wrap{position:fixed;right:20px;bottom:20px;z-index:90;display:flex;
 flex-direction:column;gap:9px;align-items:flex-end}
