@@ -16,6 +16,27 @@
 再打开上面的网址。页面会自动寻找本机服务并连上；没启动时会显示一张「连接」引导页，
 填一次服务地址（默认 `http://127.0.0.1:8770`）即可。
 
+### 电脑关机也能用
+
+页面在 GitHub Pages 上一直在线，但真正干活的程序得跑在一台**常开的机器**上
+（NAS / 软路由 / 小主机 / 云服务器）。部署包和完整步骤见
+**[docs/部署到常开设备.md](docs/部署到常开设备.md)**，最短路径：
+
+```bash
+cd deploy
+cat > .env <<EOF
+YOUTHELPER_PASSWORD=你的优题网口令
+YOUTHELPER_TOKEN=自己编一串访问令牌
+EOF
+docker compose up -d --build
+```
+
+顺带说明一件容易被误解的事：优题网**没有 cookie**。它的登录令牌就是
+`base64(身份:账号:口令:方式:时间戳)`，里面就是明文口令，base64 不是加密。
+所以「存 cookie」和「存口令」是同一个安全等级。我们真正做的是
+**磁盘上不留明文**（Windows DPAPI 加密 / Linux 环境变量注入），
+以及**给服务加访问令牌**（暴露出去前必做）。
+
 ### 自己发布一份
 
 仓库里已经带了发布工作流 `.github/workflows/pages.yml`（发布产物就是 `youthelper/webui/`，
