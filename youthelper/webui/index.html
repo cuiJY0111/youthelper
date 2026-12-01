@@ -103,14 +103,24 @@
         <path d="M34 5c0 14 5 26 17 32C51 24 45 12 34 5z" fill="#0fb3ab"/>
       </svg>
     </span>
-    <h3>还没有连接到优题助手</h3>
-    <p id="connect-msg">请先在这台电脑上启动「优题助手」，然后点下面的按钮连接。</p>
+    <h3 id="connect-title">优题助手还没运行</h3>
+    <p id="connect-msg">这个页面只是操作界面，真正干活的程序跑在<b>你自己的电脑</b>上。
+      电脑关着、或程序没启动的时候，这里就用不了。</p>
+    <ol class="connect-steps">
+      <li>打开电脑</li>
+      <li>双击运行「优题助手」</li>
+      <li>回到这个页面，点下面的「重新连接」</li>
+    </ol>
     <div class="field">
       <label for="connect-addr">服务地址</label>
       <input id="connect-addr" placeholder="http://127.0.0.1:8770">
     </div>
+    <div class="field">
+      <label for="connect-token">访问令牌（服务端设置过才需要填）</label>
+      <input id="connect-token" placeholder="留空表示不需要令牌">
+    </div>
     <div class="actions">
-      <button class="btn primary" id="connect-btn">连接</button>
+      <button class="btn primary" id="connect-btn">重新连接</button>
     </div>
     <div class="faint small">数据始终留在你自己的电脑上，这个页面只是操作界面。</div>
   </div>
