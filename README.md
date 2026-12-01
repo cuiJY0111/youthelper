@@ -16,6 +16,22 @@
 再打开上面的网址。页面会自动寻找本机服务并连上；没启动时会显示一张「连接」引导页，
 填一次服务地址（默认 `http://127.0.0.1:8770`）即可。
 
+### 自己发布一份
+
+仓库里已经带了发布工作流 `.github/workflows/pages.yml`（发布产物就是 `youthelper/webui/`，
+没有第二份拷贝），推上去就会自动发布到 `https://<你的用户名>.github.io/<仓库名>/`。
+
+如果你是用 GitHub App 推送、而那个 App 没有 `workflows` 权限，工作流文件会被挡下来（403），
+这时有两条路：
+
+1. 给那个 GitHub App 加权限：Settings → Applications → Installed GitHub Apps → Configure →
+   Repository permissions 里勾上 **Workflows**（Read and write）→ Save；
+2. 或者用仓库的网页编辑器手动新建 `.github/workflows/pages.yml`，
+   再到 Settings → Pages 把 Source 选成 **GitHub Actions**。
+
+发布到自己域名后，记得把 `youthelper/webapp.py` 里 `_cors_origin()` 的白名单加上你的域名，
+否则浏览器会以跨域为由拦掉页面连本机服务（默认已放行 `https://cuijy0111.github.io`）。
+
 ---
 
 ## 📌 先看这个
