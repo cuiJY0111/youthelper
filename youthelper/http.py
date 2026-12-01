@@ -139,6 +139,29 @@ def make_token(identity, account, passwd, mode="phone", ts=None):
     return base64.b64encode(raw.encode()).decode()
 
 
+def parse_token(token):
+    """解析登录令牌：base64(身份:账号:口令:方式:时间戳) → dict。
+
+    注意：这个「令牌」并不是加密，里面就是明文口令。
+    所以拿它和拿口令是一回事，只是少存一个字段而已。
+    """
+    token = token or ""
+    try:
+        raw = base64.b64decode(token + "=" * (-len(token) % 4)).decode("utf-8", "replace")
+        parts = raw.split(":")
+        if len(parts) < 4:
+            return {}
+        return {
+            "identity": parts[0],
+            "account": parts[1],
+            "passwd": parts[2],
+            "mode": parts[3],
+            "ts": parts[4] if len(parts) > 4 else "",
+        }
+    except Exception:
+        return {}
+
+
 def show_signature(paper_id, identity="show", ts=None):
     """公开试卷预览签名：message = md5('youti' + identity + 时间戳毫秒)。"""
     ts = int(ts if ts is not None else time.time() * 1000)
