@@ -36,9 +36,14 @@ def _find_webui():
 WEBUI_DIR = _find_webui()
 
 
-APP_VERSION = "1.5.0"
+APP_VERSION = "1.6.0"
 
 _state = {"api": None, "cfg": None, "lock": threading.Lock()}
+
+# 服务访问令牌：给「放到家里常开设备 / 暴露到局域网」的部署用。
+# 没设置就完全不校验（本机默认行为一个字都不变）；
+# 设置后所有 /api/action 都必须带上令牌，否则任何人都能用你的账号交作业。
+_SERVICE_TOKEN = {"value": ""}
 
 # 后台提交任务：solve_start 起一个线程跑，solve_status 轮询进度。
 _jobs = {}
@@ -116,10 +121,29 @@ def _get_api(require_login=True):
 
 
 # ---------------------------------------------------------------- 业务动作
-def action_login(account, password, remember=False):
+def action_login(account, password, remember=False, authorization=""):
+    """账号口令登录；也可以只给一个登录令牌（不必知道口令）。
+
+    优题网的登录令牌本身就是 base64(身份:账号:口令:方式:时间戳)，
+    所以「用令牌代替口令」并不能让凭证变弱，只是少存一个字段；
+    令牌同样按密文落盘。
+    """
     cfg = _state["cfg"] or Config()
     _state["cfg"] = cfg
     api = YouTiAPI(base=cfg.get("base_url"))
+    if authorization:
+        api.login_by_token(authorization)
+        try:
+            prof = api.profile()
+        except APIError as e:
+            raise APIError("登录令牌无效或已过期（换个地方重新登录就会失效）：%s" % e)
+        cfg["authorization"] = authorization
+        cfg["account"] = account or _account_from_token(authorization) or cfg.get("account") or ""
+        cfg["name"] = prof.get("name") or cfg.get("name") or ""
+        cfg.save()
+        _state["api"] = api
+        return {"ok": True, "name": cfg["name"], "student_id": cfg.get("student_id"),
+                "mode": "token"}
     data = api.login(account, password)
     cfg["account"] = account
     cfg["authorization"] = data.get("authorization") or ""
@@ -130,7 +154,8 @@ def action_login(account, password, remember=False):
         cfg["remember_password"] = True
     cfg.save()
     _state["api"] = api
-    return {"ok": True, "name": data.get("name"), "student_id": data.get("student_id")}
+    return {"ok": True, "name": data.get("name"), "student_id": data.get("student_id"),
+            "mode": "password"}
 
 
 def action_profile():
@@ -558,7 +583,7 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header("Access-Control-Allow-Origin", origin)
             self.send_header("Vary", "Origin")
         self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
-        self.send_header("Access-Control-Allow-Headers", "Content-Type")
+        self.send_header("Access-Control-Allow-Headers", "Content-Type, X-YH-Token")
         self.send_header("Access-Control-Max-Age", "600")
         self.end_headers()
 
@@ -578,6 +603,8 @@ class Handler(BaseHTTPRequestHandler):
         if u.path == "/api/action":
             q = parse_qs(u.query)
             name = (q.get("action") or [""])[0]
+            if not _service_token_ok(self):
+                return self._json({"ok": False, "error": "需要访问令牌"}, 401)
             try:
                 if name in _UNLOCKED:
                     data = _dispatch(name, q)
@@ -601,6 +628,8 @@ class Handler(BaseHTTPRequestHandler):
         except Exception:
             payload = {}
         name = payload.get("action", "")
+        if not _service_token_ok(self, str(payload.get("token") or "")):
+            return self._json({"ok": False, "error": "需要访问令牌"}, 401)
         try:
             if name in _UNLOCKED:
                 data = _dispatch(name, payload)
@@ -643,7 +672,8 @@ def _dispatch(name, payload):
                 "remember": bool(cfg.get("password"))}
     if name == "login":
         return action_login(arg("account", ""), arg("password", ""),
-                            bool(arg("remember", False)))
+                            bool(arg("remember", False)),
+                            arg("authorization", "") or "")
     if name == "profile":
         return action_profile()
     if name == "homework":
@@ -721,12 +751,41 @@ def _schedule_shutdown():
     threading.Thread(target=_stop, daemon=True).start()
 
 
-def serve(host="127.0.0.1", port=8770, open_browser=True):
+def _account_from_token(token):
+    """从登录令牌里解出账号（令牌是 base64(身份:账号:口令:方式:时间戳)）。"""
+    try:
+        from .http import parse_token
+        return parse_token(token).get("account", "")
+    except Exception:
+        return ""
+
+
+def _service_token_ok(handler, extra=""):
+    """校验服务访问令牌。没配置令牌 → 一律放行（本机默认行为不变）。"""
+    want = _SERVICE_TOKEN.get("value") or ""
+    if not want:
+        return True
+    got = handler.headers.get("X-YH-Token") or ""
+    if not got:
+        try:
+            q = parse_qs(urlparse(handler.path).query)
+            got = (q.get("token") or [""])[0]
+        except Exception:
+            got = ""
+    if not got:
+        got = extra or ""
+    return got == want
+
+
+def serve(host="127.0.0.1", port=8770, open_browser=True, token=None):
     _state["cfg"] = Config()
+    _SERVICE_TOKEN["value"] = str(token or os.environ.get("YOUTHELPER_TOKEN", "") or "").strip()
     srv = ThreadingHTTPServer((host, port), Handler)
     _state["srv"] = srv
     url = f"http://{host}:{port}/"
     print(f"优题助手已启动 → {url}")
+    if _SERVICE_TOKEN.get("value"):
+        print("已启用访问令牌：调用接口需要带上 X-YH-Token。")
     print("按 Ctrl+C 结束。")
     if open_browser:
         threading.Timer(0.8, lambda: webbrowser.open(url)).start()
