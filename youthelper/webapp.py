@@ -1,0 +1,739 @@
+"""本地网页界面：浏览器打开即可用，数据不离开本机。
+
+    python -m youthelper web        # 默认 http://127.0.0.1:8770
+"""
+import json
+import os
+import sys
+import threading
+import time
+import uuid
+import webbrowser
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import parse_qs, urlparse
+
+from .api import APIError, YouTiAPI, homework_rows, load_paper
+from .config import Config
+from .exporter import answer_sheet, export, papers_html
+from .voice import BACKENDS, detect_backends, ffmpeg_path
+from .solver import SolvePlan
+
+
+def _find_webui():
+    """定位前端资源目录（兼容 PyInstaller 打包后的临时解包目录）。"""
+    here = os.path.dirname(os.path.abspath(__file__))
+    meipass = getattr(sys, "_MEIPASS", None)
+    candidates = [os.path.join(here, "webui")]
+    if meipass:
+        candidates += [os.path.join(meipass, "youthelper", "webui"),
+                       os.path.join(meipass, "webui")]
+    for c in candidates:
+        if c and os.path.isdir(c) and os.path.isfile(os.path.join(c, "index.html")):
+            return os.path.abspath(c)
+    return os.path.join(here, "webui")
+
+
+WEBUI_DIR = _find_webui()
+
+
+APP_VERSION = "1.5.0"
+
+_state = {"api": None, "cfg": None, "lock": threading.Lock()}
+
+# 后台提交任务：solve_start 起一个线程跑，solve_status 轮询进度。
+_jobs = {}
+_job_lock = threading.Lock()
+
+# 这些动作自己管线程、不碰共享会话，绝不能占着全局锁，
+# 否则「查进度」会被正在跑的提交堵死，界面就永远转圈。
+_UNLOCKED = {"solve", "solve_start", "solve_status", "solve_cancel"}
+
+
+class _JobCancelled(Exception):
+    """用户在提交阶段之前主动取消。"""
+
+
+def _log(msg):
+    """写日志到桌面版的日志文件，方便事后排查。"""
+    try:
+        from .desktop import log
+        log(msg)
+    except Exception:
+        pass
+
+
+def _num(v):
+    """尽量转成整数；转不了就原样返回（作业 id 可能是非数字串）。"""
+    if v in (None, "", 0, "0"):
+        return None
+    try:
+        return int(v)
+    except (TypeError, ValueError):
+        return v
+
+
+def app_info():
+    """供界面显示的运行时信息。"""
+    import platform
+    import sys as _sys
+    frozen = bool(getattr(_sys, "frozen", False))
+    return {
+        "version": APP_VERSION,
+        "python": platform.python_version(),
+        "platform": platform.system(),
+        "frozen": frozen,
+        "can_shutdown": frozen or bool(os.environ.get("YOUTHELPER_SHUTDOWN")),
+    }
+
+
+
+def _get_api(require_login=True):
+    cfg = _state["cfg"] or Config()
+    _state["cfg"] = cfg
+    if _state["api"] is None:
+        _state["api"] = YouTiAPI(base=cfg.get("base_url"))
+    api = _state["api"]
+    if require_login:
+        if not (cfg.get("authorization") or cfg.can_auto_login):
+            raise APIError("尚未登录")
+        if cfg.get("authorization"):
+            api.login_by_token(cfg["authorization"])
+            api.set_credentials(cfg.get("account"), cfg.get("password"))
+            try:
+                api.profile()
+                return api
+            except APIError:
+                pass
+        if cfg.can_auto_login:
+            data = api.login(cfg["account"], cfg["password"])
+            cfg["authorization"] = data.get("authorization") or ""
+            cfg["student_id"] = data.get("student_id")
+            cfg["name"] = data.get("name") or ""
+            cfg.save()
+            return api
+        raise APIError("尚未登录")
+    return api
+
+
+# ---------------------------------------------------------------- 业务动作
+def action_login(account, password, remember=False):
+    cfg = _state["cfg"] or Config()
+    _state["cfg"] = cfg
+    api = YouTiAPI(base=cfg.get("base_url"))
+    data = api.login(account, password)
+    cfg["account"] = account
+    cfg["authorization"] = data.get("authorization") or ""
+    cfg["student_id"] = data.get("student_id")
+    cfg["name"] = data.get("name") or ""
+    if remember:
+        cfg["password"] = password
+        cfg["remember_password"] = True
+    cfg.save()
+    _state["api"] = api
+    return {"ok": True, "name": data.get("name"), "student_id": data.get("student_id")}
+
+
+def action_profile():
+    api = _get_api()
+    p = api.profile()
+    return {
+        "ok": True,
+        "profile": {
+            "name": p.get("name"), "phone": p.get("phone"), "school": p.get("school"),
+            "classes": p.get("classes"), "homework_number": p.get("homework_number"),
+            "exam_number": p.get("exam_number"), "wrongnote_number": p.get("wrongnote_number"),
+        },
+    }
+
+
+# 官方 App 的三个页签就是接口路径参数：1=未完成 2=已完成 3=已过期
+HOMEWORK_TYPES = ((1, "todo"), (2, "done"), (3, "expired"))
+
+
+def action_homework(cat="homework"):
+    """一次取回所有状态页签：未完成 / 已完成 / 已过期（+ 补交由 make_up 标记）。"""
+    api = _get_api()
+    out = {}
+    errors = {}
+    for t, key in HOMEWORK_TYPES:
+        try:
+            out[key] = homework_rows(api.homework_list(type_=t, cat=cat))
+        except APIError as e:
+            out[key] = []
+            errors[key] = str(e)
+    # 「补交」= 未完成里老师允许补交（make_up）的作业
+    out["makeup"] = [r for r in out.get("todo", []) if r.get("make_up")]
+    out["cat"] = cat
+    if errors:
+        out["errors"] = errors
+    return {"ok": True, "buckets": out}
+
+
+
+def action_library(versionset=None):
+    api = _get_api(require_login=False)
+    vsets = api.library_versionsets()
+    papers = []
+    if versionset:
+        papers = api.library_papers(versionset)
+    elif vsets:
+        papers = api.library_papers(vsets[0].get("id"))
+    return {
+        "ok": True,
+        "versionsets": [{"id": v.get("id"), "name": v.get("name"), "level": v.get("level")}
+                        for v in (vsets or [])],
+        "papers": [{"id": p.get("id"), "name": p.get("name"), "grade": p.get("grade"),
+                    "cat": p.get("cat")} for p in (papers or [])],
+    }
+
+
+def action_paper(paper_id, source="auto", homework_id=None):
+    api = _get_api(require_login=False)
+    paper = load_paper(api, paper_id, source, homework_id)
+    return {"ok": True, "paper": _paper_payload(paper, homework_id)}
+
+
+def _paper_payload(paper, homework_id=None):
+    plan = SolvePlan(paper, homework_id)
+    groups = []
+    for q in paper.questions:
+        infos = []
+        for info in q.infos:
+            items = []
+            for it in info.items:
+                items.append({
+                    "sort": it.sort,
+                    "content": it.content,
+                    "score": it.score,
+                    "answers": [{"content": a.content, "is_right": a.is_right,
+                                 "letter": a.letter} for a in it.answers],
+                    "standard": "、".join(it.right_letters),
+                    "reference": it.references[0] if it.references else "",
+                })
+            infos.append({
+                "info_id": info.info_id, "sort": info.sort, "type": info.type,
+                "type_name": info.type_name, "content": info.content,
+                "tapescripts": info.tapescripts, "ref_text": info.ref_text,
+                "audio": info.audio, "items": items,
+                "speak_text": info.speak_text if info.type in (4, 5, 6, 7, 8, 9, 10) else "",
+                "core_type": info.core_type,
+            })
+        groups.append({"qs_id": q.qs_id, "sort": q.sort, "title": q.title,
+                       "content": q.content, "infos": infos})
+    outline = []
+    n = 0
+    for g in groups:
+        n += 1
+        outline.append({
+            "id": f"g{n}", "title": g["title"] or "题组",
+            "items": sum(len(i["items"]) for i in g["infos"]),
+            "auto": sum(1 for i in g["infos"] for it in i["items"] if it["standard"]),
+        })
+    return {
+        "paper_id": paper.paper_id,
+        "paper_name": paper.paper_name,
+        "cat": paper.cat,
+        "source": paper.source,
+        "total_score": paper.total_score,
+        "groups": groups,
+        "outline": outline,
+        "sheet": answer_sheet(paper),
+        "plan": plan.summary(),
+    }
+
+
+def _solve_payload(res):
+    """把求解结果整理成前端要的形状。"""
+    out = {"ok": True, "summary": res.summary(), "submitted": res.submitted,
+           "errors": res.errors, "notes": res.notes,
+           "voice": [t.summary() for t in res.voice_tasks],
+           "records": res.records_detail,
+           "verified": res.verified,
+           "homework_check": res.homework_check,
+           "report_error": res.report_error}
+    if res.report:
+        out["report"] = {"total": res.report["total"], "full": res.report["full"],
+                         "types": res.report.get("types") or [],
+                         "score_id": res.report.get("score_id"),
+                         "time_start": res.report.get("time_start"),
+                         "time_end": res.report.get("time_end")}
+    return out
+
+
+def _new_job_api(cfg):
+    """给后台任务单独建一个 API 实例。
+
+    任务会跑一两分钟，如果和前台请求共用 _state["api"]，
+    令牌刷新／重登会互相干扰；单独实例最省心。
+    """
+    api = YouTiAPI(base=cfg.get("base_url"))
+    if cfg.get("authorization"):
+        api.login_by_token(cfg["authorization"])
+        api.set_credentials(cfg.get("account"), cfg.get("password"))
+        try:
+            api.profile()
+            return api
+        except APIError:
+            pass
+    if cfg.can_auto_login:
+        data = api.login(cfg["account"], cfg["password"])
+        with _state["lock"]:
+            cfg["authorization"] = data.get("authorization") or ""
+            cfg["student_id"] = data.get("student_id")
+            cfg["name"] = data.get("name") or ""
+            cfg.save()
+        return api
+    raise APIError("尚未登录")
+
+
+_PHASE_RANGE = {"prepare": (0, 6), "check": (6, 10), "voice": (10, 68),
+                "submit": (68, 86), "verify": (86, 94), "report": (94, 100)}
+
+
+def _phase_percent(phase, cur, total):
+    lo, hi = _PHASE_RANGE.get(phase, (0, 100))
+    if not total:
+        return int(lo)
+    return int(lo + (hi - lo) * max(0.0, min(1.0, float(cur) / float(total))))
+
+
+def _run_job(job, paper_id, homework_id, submit, use_voice, tts_backend, tts_cmd, voice):
+    """后台线程：跑完整条链路，并持续更新 job 里的进度。"""
+    from .engine import solve_paper
+
+    cfg = _state["cfg"] or Config()
+    _log(f"[solve] 开始 paper={paper_id} homework={homework_id} submit={submit} "
+         f"voice={use_voice} engine={tts_backend or 'auto'}")
+
+    def on_progress(msg):
+        job["message"] = msg
+        _log(f"[solve] {msg}")
+
+    def on_step(phase, cur, total, msg):
+        job["phase"] = phase
+        job["cur"] = cur
+        job["total"] = total
+        job["message"] = msg
+        job["percent"] = _phase_percent(phase, cur, total)
+        # 只在「还没开始提交」时允许取消，避免提交到一半被掐断
+        if job.get("cancel") and phase in ("prepare", "check", "voice"):
+            raise _JobCancelled()
+
+    try:
+        api = _new_job_api(cfg)
+    except Exception as e:
+        job["state"] = "error"
+        job["error"] = str(e)
+        job["finished"] = time.time()
+        _log(f"[solve] 登录失败：{e}")
+        return
+
+    try:
+        res = solve_paper(api, paper_id, "auto", homework_id, submit=submit,
+                          use_voice=use_voice, tts_backend=tts_backend, voice=voice,
+                          tts_cmd=tts_cmd, on_progress=on_progress, on_step=on_step)
+        if job.get("cancel"):
+            job["state"] = "cancelled"
+        else:
+            job["result"] = _solve_payload(res)
+            job["state"] = "done"
+            job["percent"] = 100
+        job["finished"] = time.time()
+        _log(f"[solve] 结束 state={job['state']} 耗时 {int(job['finished'] - job['started'])}s "
+             f"得分={(job.get('result') or {}).get('report', {}).get('total')}")
+    except _JobCancelled:
+        job["state"] = "cancelled"
+        job["finished"] = time.time()
+        _log("[solve] 已取消")
+    except Exception as e:
+        job["state"] = "error"
+        job["error"] = f"{type(e).__name__}: {e}"
+        job["finished"] = time.time()
+        _log(f"[solve] 失败：{job['error']}")
+
+
+def _start_job(paper_id, homework_id, submit, use_voice, tts_backend, tts_cmd, voice):
+    job_id = uuid.uuid4().hex[:12]
+    job = {"id": job_id, "state": "running", "phase": "start", "cur": 0, "total": 0,
+           "percent": 0, "message": "正在启动…", "result": None, "error": "",
+           "cancel": False, "started": time.time(), "finished": 0}
+    with _job_lock:
+        _jobs[job_id] = job
+        if len(_jobs) > 20:                      # 只留最近的，别把内存堆满
+            for k in sorted(_jobs, key=lambda x: _jobs[x]["started"])[:-20]:
+                if _jobs[k]["state"] != "running":
+                    _jobs.pop(k, None)
+    threading.Thread(target=_run_job,
+                     args=(job, paper_id, homework_id, submit, use_voice,
+                           tts_backend, tts_cmd, voice),
+                     daemon=True).start()
+    return job
+
+
+def _wait_job(job_id, timeout=1800):
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        with _job_lock:
+            job = _jobs.get(job_id)
+            state = job["state"] if job else "error"
+        if state in ("done", "error", "cancelled"):
+            break
+        time.sleep(0.3)
+    with _job_lock:
+        job = _jobs.get(job_id) or {}
+    if job.get("state") == "done":
+        return job.get("result") or {"ok": True}
+    if job.get("state") == "cancelled":
+        return {"ok": False, "error": "已取消提交"}
+    return {"ok": False, "error": job.get("error") or "提交失败"}
+
+
+def action_solve_start(paper_id, homework_id=None, submit=True, use_voice=True,
+                       tts_backend=None, tts_cmd=None, voice=None):
+    """起一个后台提交任务，立刻返回 job_id（网页版进度条用）。"""
+    job = _start_job(paper_id, homework_id, bool(submit), bool(use_voice),
+                     tts_backend, tts_cmd, voice)
+    return {"ok": True, "job_id": job["id"]}
+
+
+def action_solve_status(job_id):
+    """查任务进度 / 结果。"""
+    with _job_lock:
+        job = _jobs.get(job_id)
+    if not job:
+        return {"ok": False, "error": "任务不存在或已过期"}
+    return {"ok": True, "job_id": job["id"], "state": job["state"],
+            "phase": job["phase"], "cur": job["cur"], "total": job["total"],
+            "percent": job["percent"], "message": job["message"],
+            "error": job["error"],
+            "elapsed": int(time.time() - job["started"]),
+            "result": job["result"] if job["state"] == "done" else None}
+
+
+def action_solve_cancel(job_id):
+    """请求取消（只有还没进入提交阶段才有效）。"""
+    with _job_lock:
+        job = _jobs.get(job_id)
+    if not job:
+        return {"ok": False, "error": "任务不存在"}
+    if job["state"] != "running":
+        return {"ok": True, "accepted": False, "state": job["state"]}
+    if job["phase"] in ("submit", "verify", "report"):
+        return {"ok": True, "accepted": False, "state": job["state"],
+                "error": "已进入提交阶段，无法取消"}
+    job["cancel"] = True
+    return {"ok": True, "accepted": True, "state": job["state"]}
+
+
+def action_solve(paper_id, homework_id=None, submit=False, use_voice=True,
+                 tts_backend=None, tts_cmd=None, voice=None):
+    """同步跑完再返回（保留给旧的调用方；网页版改用 solve_start/solve_status）。"""
+    job = _start_job(paper_id, homework_id, bool(submit), bool(use_voice),
+                     tts_backend, tts_cmd, voice)
+    return _wait_job(job["id"])
+
+
+def action_report(paper_id, homework_id=None):
+    """单独取一次成绩（打开试卷时或提交后刷新用）。"""
+    api = _get_api(require_login=False)
+    try:
+        rep, body, err = api.paper_report_best(int(paper_id), homework_id)
+    except APIError as e:
+        return {"ok": False, "error": str(e)}
+    return {"ok": True, "report": {
+        "total": rep.get("total"), "full": rep.get("full"),
+        "types": rep.get("type_list") or [],
+        "score_id": rep.get("score_id"),
+        "time_start": rep.get("time_start"),
+        "time_end": rep.get("time_end"),
+    }}
+
+
+
+def action_export_all(fmt="html", cat="homework"):
+    """把我的作业试卷合并导出成一本答案册。"""
+    api = _get_api()
+    rows = []
+    for t, _key in HOMEWORK_TYPES:
+        try:
+            rows.extend(homework_rows(api.homework_list(type_=t, cat=cat)))
+        except APIError:
+            continue
+    papers, plans, skipped = [], {}, []
+    for h in rows:
+        pid = h.get("paper_id")
+        hid = h.get("homework_id")
+        if not pid:
+            skipped.append({"name": h.get("name") or "(未命名)", "reason": "无关联试卷"})
+            continue
+        try:
+            paper = load_paper(api, pid, "auto", hid)
+        except APIError as e:
+            skipped.append({"name": h.get("name") or str(pid), "reason": str(e)})
+            continue
+        papers.append(paper)
+        plans[paper.paper_id] = SolvePlan(paper, hid)
+    if not papers:
+        return {"ok": False, "error": "没有可导出的作业试卷", "skipped": skipped}
+    if fmt == "md":
+        content = "\n\n\n".join(export(p, "md") for p in papers)
+    elif fmt == "json":
+        content = "[" + ",".join(export(p, "json") for p in papers) + "]"
+    else:
+        content = papers_html(papers, plans, "优题网作业答案册")
+    return {"ok": True, "content": content, "format": fmt,
+            "count": len(papers), "skipped": skipped}
+
+
+def action_export(paper_id, fmt="html", homework_id=None):
+    api = _get_api(require_login=False)
+    paper = load_paper(api, paper_id, "auto", homework_id)
+    plan = SolvePlan(paper, homework_id)
+    content = export(paper, fmt, plan)
+    return {"ok": True, "content": content, "format": fmt}
+
+
+# ---------------------------------------------------------------------------
+# 跨域
+# ---------------------------------------------------------------------------
+# 网页界面可以部署在 GitHub Pages 上，数据仍然来自本机运行的服务。
+# 但本机服务能读作业、还能提交作业，所以**不能**对所有网站放开 CORS，
+# 只放行：本机地址 + github.io 上的本站（需要更多站点用环境变量追加）。
+GITHUB_PAGES_ORIGINS = ("https://cuijy0111.github.io",)
+
+
+def _cors_origin(origin):
+    """返回允许的 Origin；不在白名单里返回 None（浏览器会拦掉这次跨域响应）。"""
+    if not origin:
+        return None
+    try:
+        p = urlparse(origin)
+    except Exception:
+        return None
+    host = (p.hostname or "").lower()
+    if host in ("127.0.0.1", "localhost"):
+        return origin
+    extra = [x.strip().rstrip("/").lower() for x in
+             os.environ.get("YOUTHELPER_ALLOWED_ORIGINS", "").split(",") if x.strip()]
+    allowed = [o.lower().rstrip("/") for o in list(GITHUB_PAGES_ORIGINS) + extra]
+    if origin.rstrip("/").lower() in allowed:
+        return origin
+    for a in allowed:
+        if (urlparse(a).hostname or "").lower() == host:
+            return origin
+    return None
+
+
+# ---------------------------------------------------------------- HTTP 处理
+class Handler(BaseHTTPRequestHandler):
+    server_version = "YouTiHelper/1.0"
+
+    def log_message(self, fmt, *args):
+        pass
+
+    # -- 工具 ----------------------------------------------------------
+    def _send(self, code, body, ctype="application/json; charset=utf-8"):
+        if isinstance(body, str):
+            body = body.encode("utf-8")
+        self.send_response(code)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        origin = _cors_origin(self.headers.get("Origin"))
+        if origin:
+            self.send_header("Access-Control-Allow-Origin", origin)
+            self.send_header("Vary", "Origin")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _json(self, obj, code=200):
+        self._send(code, json.dumps(obj, ensure_ascii=False))
+
+    # -- 路由 ----------------------------------------------------------
+    def do_OPTIONS(self):
+        """跨域预检：只放行白名单里的来源。"""
+        self.send_response(204)
+        origin = _cors_origin(self.headers.get("Origin"))
+        if origin:
+            self.send_header("Access-Control-Allow-Origin", origin)
+            self.send_header("Vary", "Origin")
+        self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+        self.send_header("Access-Control-Allow-Headers", "Content-Type")
+        self.send_header("Access-Control-Max-Age", "600")
+        self.end_headers()
+
+    def do_GET(self):
+        u = urlparse(self.path)
+        if u.path in ("/", "/index.html"):
+            return self._static("index.html")
+        if u.path.startswith("/static/"):
+            return self._static(u.path[len("/static/"):])
+        # 相对路径写法：同一份前端既能放本地服务，也能放 GitHub Pages
+        if u.path in ("/app.js", "/styles.css"):
+            return self._static(u.path[1:])
+        if u.path == "/api/ping":
+            # 单实例探针：桌面版靠它判断「已经开着就只唤起浏览器」
+            return self._json({"app": "youthelper", "pid": os.getpid(),
+                               **app_info()})
+        if u.path == "/api/action":
+            q = parse_qs(u.query)
+            name = (q.get("action") or [""])[0]
+            try:
+                if name in _UNLOCKED:
+                    data = _dispatch(name, q)
+                else:
+                    with _state["lock"]:
+                        data = _dispatch(name, q)
+                return self._json(data)
+            except APIError as e:
+                return self._json({"ok": False, "error": str(e)}, 200)
+            except Exception as e:
+                return self._json({"ok": False, "error": f"{type(e).__name__}: {e}"}, 200)
+        self._send(404, "not found", "text/plain; charset=utf-8")
+
+    def do_POST(self):
+        u = urlparse(self.path)
+        if u.path != "/api/action":
+            return self._send(404, "not found", "text/plain; charset=utf-8")
+        n = int(self.headers.get("Content-Length") or 0)
+        try:
+            payload = json.loads(self.rfile.read(n).decode("utf-8") or "{}")
+        except Exception:
+            payload = {}
+        name = payload.get("action", "")
+        try:
+            if name in _UNLOCKED:
+                data = _dispatch(name, payload)
+            else:
+                with _state["lock"]:
+                    data = _dispatch(name, payload)
+            return self._json(data)
+        except APIError as e:
+            return self._json({"ok": False, "error": str(e)}, 200)
+        except Exception as e:
+            return self._json({"ok": False, "error": f"{type(e).__name__}: {e}"}, 200)
+
+    def _static(self, rel):
+        rel = rel.replace("\\", "/").lstrip("/")
+        path = os.path.normpath(os.path.join(WEBUI_DIR, rel))
+        if not path.startswith(WEBUI_DIR) or not os.path.isfile(path):
+            return self._send(404, "not found", "text/plain; charset=utf-8")
+        ctype = ("text/html; charset=utf-8" if path.endswith(".html") else
+                 "text/css; charset=utf-8" if path.endswith(".css") else
+                 "application/javascript; charset=utf-8")
+        with open(path, "rb") as f:
+            self._send(200, f.read(), ctype)
+
+
+def _dispatch(name, payload):
+    def arg(k, default=None):
+        v = payload.get(k, default)
+        if isinstance(v, list):
+            return v[0] if v else default
+        return v
+
+    if name == "ping":
+        return {"ok": True, "app": "youthelper", "pid": os.getpid(), **app_info()}
+    if name == "session":
+        # 前端启动时用来判断「本机是否已有可用会话」，避免每次都逼用户重新登录
+        cfg = _state["cfg"] or Config()
+        return {"ok": True,
+                "logged_in": bool(cfg.get("authorization") or cfg.can_auto_login),
+                "account": cfg.get("account") or "",
+                "remember": bool(cfg.get("password"))}
+    if name == "login":
+        return action_login(arg("account", ""), arg("password", ""),
+                            bool(arg("remember", False)))
+    if name == "profile":
+        return action_profile()
+    if name == "homework":
+        return action_homework(arg("cat") or "homework")
+    if name == "library":
+        return action_library(arg("versionset"))
+    if name == "paper":
+        return action_paper(_num(arg("paper_id")), arg("source", "auto"),
+                            arg("homework_id") or None)
+
+    if name == "solve":
+        return action_solve(_num(arg("paper_id")),
+                            arg("homework_id") or None,
+                            bool(arg("submit", False)),
+                            bool(arg("use_voice", True)),
+                            arg("tts_backend") or None,
+                            arg("tts_cmd") or None,
+                            arg("voice") or None)
+    if name == "solve_start":
+        return action_solve_start(_num(arg("paper_id")),
+                                  arg("homework_id") or None,
+                                  bool(arg("submit", True)),
+                                  bool(arg("use_voice", True)),
+                                  arg("tts_backend") or None,
+                                  arg("tts_cmd") or None,
+                                  arg("voice") or None)
+    if name == "solve_status":
+        return action_solve_status(arg("job_id") or "")
+    if name == "solve_cancel":
+        return action_solve_cancel(arg("job_id") or "")
+    if name == "report":
+        return action_report(_num(arg("paper_id")), arg("homework_id") or None)
+    if name == "info":
+        return {"ok": True, **app_info()}
+
+    if name == "export":
+        return action_export(_num(arg("paper_id")), arg("format", "html"),
+                             arg("homework_id") or None)
+
+    if name == "export_all":
+        return action_export_all(arg("format", "html"), arg("cat") or "homework")
+    if name == "doctor":
+        avail = detect_backends(arg("tts_cmd"))
+        return {"ok": True, "engines": [
+            {"name": b.name, "label": b.label, "hint": b.hint,
+             "available": b.available(), "detail": b.detail() if b.available() else ""}
+            for b in BACKENDS],
+            "active": avail[0].name if avail else "",
+            "ffmpeg": bool(ffmpeg_path()),
+            "cmd": bool(arg("tts_cmd"))}
+    if name == "logout":
+        cfg = _state["cfg"] or Config()
+        cfg["authorization"] = ""
+        cfg["password"] = ""
+        cfg.save()
+        _state["api"] = None
+        return {"ok": True}
+    if name == "shutdown":
+        if not app_info()["can_shutdown"]:
+            return {"ok": False, "error": "网页模式下无法关闭服务"}
+        _schedule_shutdown()
+        return {"ok": True}
+    return {"ok": False, "error": f"未知操作：{name}"}
+
+
+
+def _schedule_shutdown():
+    """延迟关闭服务（先把响应发出去，再停）。"""
+    def _stop():
+        import time
+        time.sleep(0.6)
+        srv = _state.get("srv")
+        if srv:
+            threading.Thread(target=srv.shutdown, daemon=True).start()
+    threading.Thread(target=_stop, daemon=True).start()
+
+
+def serve(host="127.0.0.1", port=8770, open_browser=True):
+    _state["cfg"] = Config()
+    srv = ThreadingHTTPServer((host, port), Handler)
+    _state["srv"] = srv
+    url = f"http://{host}:{port}/"
+    print(f"优题助手已启动 → {url}")
+    print("按 Ctrl+C 结束。")
+    if open_browser:
+        threading.Timer(0.8, lambda: webbrowser.open(url)).start()
+    try:
+        srv.serve_forever()
+    except KeyboardInterrupt:
+        print("\n已停止。")
+    finally:
+        srv.server_close()
+
