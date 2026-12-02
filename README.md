@@ -310,7 +310,7 @@ youthelper/
 │   ├── exporter.py    答案册导出（HTML / MD / JSON / CSV / 终端）
 │   ├── config.py      本地配置（账号、口令、令牌）
 │   ├── cli.py         命令行
-│   ├── selftest.py    核心逻辑自检（不联网，93 项断言）
+│   ├── selftest.py    核心逻辑自检（不联网，99 项断言）
 │   ├── webapp.py      本地网页界面
 │   └── webui/         网页界面前端（index.html / styles.css / app.js）
 ├── research/          协议逆向过程与验证脚本（见 PROTOCOL.md）
