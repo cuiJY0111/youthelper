@@ -9,6 +9,8 @@ const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
 const state = {
   view: 'login',
   profile: null,
+  owner: false,            // 是不是这台电脑的主人（主人可以分享给同学）
+  account: '',             // 当前登录的账号
   homeworks: [],
   papers: [],
   versionsets: [],
@@ -110,8 +112,8 @@ $('#progress-cancel').onclick = async () => {
 };
 
 /* ------------------------------------------------------------- 连接本机服务 */
-/* 界面可以放在 GitHub Pages 上，数据仍然来自你电脑上运行的「优题助手」。
-   同源打开时地址为空；分开跑时自动找本机的几个端口。 */
+/* 界面由「优题助手」自己提供：双击 exe 后浏览器打开的就是本机服务，同源。
+   万一页面和服务不在一处，也会自动找本机的几个端口。 */
 const LOCAL_PORTS = [8770, 8771, 8772, 8780];
 let apiBase = '';
 let apiBaseReady = false;
@@ -146,7 +148,7 @@ async function connectService() {
     return same;
   }
 
-  // 页面和程序不在一处（GitHub Pages 等），显示引导并去找本机端口
+  // 页面和程序不在一处时，显示引导并去找本机端口
   showConnect(true, '正在连接本机的优题助手…');
   const cands = [];
   if (saved) cands.push(saved);
@@ -175,12 +177,47 @@ async function connectService() {
 }
 
 /* ------------------------------------------------------------- 网络 */
+/* 每个人的账号只存在自己的浏览器里：
+     yh-sid  会话标识 —— 服务器那边只放在内存里，重启就失效
+     yh-cred 账号口令 —— 只在勾了「记住我」时保存，也只在这台设备上
+   服务端看到 sid 才知道「你是谁」，谁也看不到别人的账号。 */
+const SID_KEY = 'yh-sid';
+const CRED_KEY = 'yh-cred';
+
+function loadCred() {
+  try { return JSON.parse(localStorage.getItem(CRED_KEY) || 'null'); }
+  catch (e) { return null; }
+}
+function saveCred(c) {
+  try {
+    if (c && c.account && c.password) localStorage.setItem(CRED_KEY, JSON.stringify(c));
+    else localStorage.removeItem(CRED_KEY);
+  } catch (e) { /* 忽略 */ }
+}
+function saveSid(sid) {
+  try {
+    if (sid) localStorage.setItem(SID_KEY, sid);
+    else localStorage.removeItem(SID_KEY);
+  } catch (e) { /* 忽略 */ }
+}
+function clearSession() {
+  saveSid('');
+  saveCred(null);
+}
+
+function isLoginError(msg) {
+  return /尚未登录|登录状态已失效|请先登录|重新登录/.test(String(msg || ''));
+}
+
 async function api(action, payload = {}) {
   if (!apiBaseReady) await connectService();
   const headers = { 'Content-Type': 'application/json' };
   // 服务设了访问令牌时必须带上（令牌从网址 ?token= 读进来后存在本地）
   const svcToken = (localStorage.getItem('yh-token') || '').trim();
   if (svcToken) headers['X-YH-Token'] = svcToken;
+  // 会话标识：告诉服务端「我是谁」，服务端才知道该用哪个账号
+  const sid = (localStorage.getItem(SID_KEY) || '').trim();
+  if (sid) headers['X-YH-Sid'] = sid;
   let res;
   try {
     res = await fetch((apiBase || '') + '/api/action', {
@@ -196,8 +233,26 @@ async function api(action, payload = {}) {
   let data;
   try { data = await res.json(); }
   catch (e) { throw new Error('服务返回异常'); }
-  if (!data.ok) throw new Error(data.error || '操作失败');
+  if (!data.ok) {
+    // 登录状态失效（优题网同一账号只允许一个会话，或服务刚重启）：
+    // 用本机存着的账号自动重登一次，再把刚才那件事重做一遍
+    if (action !== 'login' && isLoginError(data.error) && await autoRelogin()) {
+      return api(action, payload);
+    }
+    throw new Error(data.error || '操作失败');
+  }
   return data;
+}
+
+/** 用这台设备上存着的账号重新登录一次（优题网限制同一账号只能有一个会话）。 */
+async function autoRelogin() {
+  const c = loadCred();
+  if (!c || !c.account || !c.password) return false;
+  try {
+    const r = await api('login', { account: c.account, password: c.password, remember: true });
+    if (r.sid) saveSid(r.sid);
+    return true;
+  } catch (e) { return false; }
 }
 
 /* ------------------------------------------------------------- 主题 */
@@ -268,10 +323,10 @@ function viewLogin(account = '', remember = false) {
           <label for="pwd">密码</label>
           <input id="pwd" type="password" placeholder="登录密码" autocomplete="current-password">
         </div>
-        <label class="switch"><input type="checkbox" id="rem"${remember ? ' checked' : ''}> 记住密码（仅保存在本机）</label>
+        <label class="switch"><input type="checkbox" id="rem"${remember ? ' checked' : ''}> 记住我（账号密码只存在这台设备的浏览器里，不写进服务器）</label>
         <button class="btn primary" id="btn-login" style="padding:10px">登录</button>
         <div class="faint small" style="text-align:center">
-          也可在终端执行 <code>python3 -m youthelper login</code>
+          每个人用自己的优题网账号登录，服务器不会保存别人的账号
         </div>
       </div>
     </div>
@@ -279,14 +334,24 @@ function viewLogin(account = '', remember = false) {
   const go = async () => {
     const btn = $('#btn-login');
     btn.disabled = true; btn.textContent = '登录中…';
+    const account = $('#acc').value.trim();
+    const password = $('#pwd').value;
+    const remember = $('#rem').checked;
     try {
-      const r = await api('login', {
-        account: $('#acc').value.trim(),
-        password: $('#pwd').value,
-        remember: $('#rem').checked,
-      });
+      const r = await api('login', { account, password, remember });
+      // 会话标识存进这台设备的浏览器；服务器那边只放在内存里
+      if (r.sid) saveSid(r.sid);
+      if (r.local) {
+        // 本机的账号由程序用加密方式保管，不必在浏览器里再存一份
+        saveCred(null);
+      } else if (remember) {
+        // 记住我：账号口令只存在这台设备的浏览器里，服务器不落盘
+        saveCred({ account, password });
+      } else {
+        saveCred(null);
+      }
       toast(`欢迎，${r.name || '同学'}`, 'ok');
-      setView('home');
+      restoreSession();
     } catch (e) {
       toast(e.message, 'err');
       btn.disabled = false; btn.textContent = '登录';
@@ -364,8 +429,9 @@ async function viewHome() {
     $('#hero-go').onclick = () => setView('homework');
     $('#btn-refresh').onclick = () => viewHome();
     $('#btn-logout').onclick = async () => {
-      if (!await confirmDialog('退出登录', '将清除本机保存的令牌与口令。', '退出')) return;
-      await api('logout');
+      if (!await confirmDialog('退出登录', '将退出当前账号，并清除这台设备上保存的登录信息。', '退出')) return;
+      try { await api('logout'); } catch (e) { /* 已经退出就算了 */ }
+      clearSession();
       toast('已退出登录', 'ok');
       restoreSession();
     };
@@ -1057,8 +1123,16 @@ function viewSettings() {
         <div class="faint small">正在读取本机地址…</div>
       </div>
       <div class="faint small" style="margin-top:10px">
-        提醒：他们用的是<b>你的优题网账号</b>，能看你的作业、也能替你交作业。
+        每个人用<b>自己的优题网账号</b>登录：账号信息只存在各自的浏览器里，
+        服务器不会保存同学的账号，也看不到同学的作业。
       </div>
+    </div>
+
+    <div class="card">
+      <h3>账号保存在哪里</h3>
+      <div class="desc">你在这里登录的优题网账号，凭证只保存在这台设备的浏览器里；
+        服务器只在内存里记一个会话标识，服务重启就失效，不会写成文件。</div>
+      <div class="faint small" style="margin-top:8px">勾了「记住我」时，账号和密码会存在这台设备的浏览器本地存储里，只有这台设备能用。</div>
     </div>
 
     <div class="card">
@@ -1098,8 +1172,9 @@ function viewSettings() {
 
   $$('[data-theme-set]').forEach(b => b.onclick = () => { applyTheme(b.dataset.themeSet); viewSettings(); });
   $('#s-logout').onclick = async () => {
-    if (!await confirmDialog('退出登录', '将清除本机保存的令牌与口令。', '退出')) return;
-    await api('logout'); toast('已退出登录', 'ok'); restoreSession();
+    if (!await confirmDialog('退出登录', '将退出当前账号，并清除这台设备上保存的登录信息。', '退出')) return;
+    try { await api('logout'); } catch (e) { /* 已经退出就算了 */ }
+    clearSession(); toast('已退出登录', 'ok'); restoreSession();
   };
 
   // 分享给同学：显示局域网地址与分享链接
@@ -1155,8 +1230,12 @@ document.addEventListener('keydown', e => {
 async function restoreSession() {
   let s = null;
   try { s = await api('session'); } catch (e) { /* 服务异常时按未登录处理 */ }
+  state.owner = !!(s && s.owner);
+  state.account = (s && s.account) || '';
   if (s && s.logged_in) { setView('home'); return; }
-  viewLogin(s ? (s.account || '') : '', s ? !!s.remember : false);
+  const cred = loadCred();
+  viewLogin((s && s.account) || (cred && cred.account) || '',
+            !!(cred && cred.password));
 }
 
 const _prefs = ttsPrefs();
