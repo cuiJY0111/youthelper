@@ -31,6 +31,57 @@ def log(msg):
         pass
 
 
+def show_message(title, text, icon=0x40):
+    """无控制台模式下用系统弹窗说话（0x40 = 信息，0x10 = 错误）。"""
+    log(f"{title}: {text}")
+    if IS_WIN:
+        try:
+            import ctypes
+            ctypes.windll.user32.MessageBoxW(None, text, title, icon)
+            return
+        except Exception:
+            pass
+    try:
+        print(f"\n[{title}] {text}\n", file=sys.stderr)
+    except Exception:
+        pass
+
+
+def run_selftest():
+    """跑一遍自检：结果写日志并弹窗。
+
+    打包后的 exe 是 --windowed 的，没有控制台可看，自检结果只能这样呈现；
+    同时也是「这台电脑上语音功能到底能不能用」的最直接验证。
+    """
+    import contextlib
+    import io
+
+    buf = io.StringIO()
+    code = 0
+    try:
+        from . import selftest as st
+
+        names = sorted(n for n in dir(st) if n.startswith("test_"))
+        with contextlib.redirect_stdout(buf):
+            for name in names:
+                # 一个用例崩了不影响后面的，崩了的单独记一条
+                try:
+                    getattr(st, name)()
+                except Exception as e:
+                    code = 1
+                    print("  FAIL %s 崩了：%s: %s" % (name, type(e).__name__, e))
+                    log(traceback.format_exc())
+            code = code or (1 if st.FAILS else 0)
+    except Exception:
+        log(traceback.format_exc())
+        code = 1
+    text = buf.getvalue()
+    log("自检输出：\n" + text)
+    body = ("全部通过。" if code == 0 else "有失败项，详情见下：") + "\n\n" + text[-1800:]
+    show_message("优题助手自检", body, 0x40 if code == 0 else 0x10)
+    return code
+
+
 def show_error(title, text):
     """无控制台模式下用系统弹窗报错。"""
     log(f"ERROR {title}: {text}")
