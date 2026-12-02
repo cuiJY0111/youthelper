@@ -135,6 +135,16 @@ async function ping(base) {
   } catch (e) { return null; }
 }
 
+/* 服务设了访问令牌时，只有「从本机来的」浏览器能拿到它（局域网/公网访客拿不到）。
+   这样双击 exe 打开的界面直接就能用，不用让人手工抄令牌。 */
+function rememberToken(info) {
+  const t = (info && info.token) || '';
+  if (!t) return;
+  try {
+    if ((localStorage.getItem('yh-token') || '') !== t) localStorage.setItem('yh-token', t);
+  } catch (e) { /* 忽略 */ }
+}
+
 async function connectService() {
   let saved = '';
   try { saved = (localStorage.getItem('yh-api-base') || '').trim(); } catch (e) { /* 忽略 */ }
@@ -144,6 +154,7 @@ async function connectService() {
   if (same) {
     apiBase = '';
     apiBaseReady = true;
+    rememberToken(same);
     showConnect(false);
     return same;
   }
@@ -163,6 +174,7 @@ async function connectService() {
     if (info) {
       apiBase = b;
       apiBaseReady = true;
+      rememberToken(info);
       try { localStorage.setItem('yh-api-base', b); } catch (e) { /* 忽略 */ }
       showConnect(false);
       return info;
@@ -1229,7 +1241,15 @@ document.addEventListener('keydown', e => {
 /** 读取本机会话状态：已登录就直接进首页，否则回登录页（并预填账号）。 */
 async function restoreSession() {
   let s = null;
-  try { s = await api('session'); } catch (e) { /* 服务异常时按未登录处理 */ }
+  try {
+    s = await api('session');
+  } catch (e) {
+    // 服务要访问令牌但没带上：把引导卡亮出来，让人把令牌填进去
+    if (/令牌/.test(e.message || '')) {
+      showConnect(true, '这个服务需要访问令牌才能用。把令牌填在下面就能连上。', '需要访问令牌');
+      return;
+    }
+  }
   state.owner = !!(s && s.owner);
   state.account = (s && s.account) || '';
   if (s && s.logged_in) { setView('home'); return; }
