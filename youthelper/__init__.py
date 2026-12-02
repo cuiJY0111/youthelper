@@ -16,7 +16,7 @@ from .exporter import export, paper_csv, paper_html, paper_json, paper_markdown,
 from .models import Paper, parse_paper
 from .solver import SolvePlan
 
-__version__ = "1.7.0"
+__version__ = "1.7.1"
 __all__ = [
     "APIError", "YouTiAPI", "Config", "Paper", "SolvePlan", "parse_paper",
     "export", "paper_text", "paper_markdown", "paper_json", "paper_csv", "paper_html",
