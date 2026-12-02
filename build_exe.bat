@@ -4,6 +4,7 @@ rem  优题助手 · 一键打包 Windows 单文件 exe
 rem  用法：双击本文件，或在命令行执行 build_exe.bat
 rem  需要：Windows + Python 3.9+ （https://www.python.org/downloads/）
 rem ============================================================
+chcp 65001 >nul
 setlocal
 cd /d "%~dp0"
 
@@ -62,7 +63,16 @@ if errorlevel 1 (
     exit /b 1
 )
 
-rem --- 5. 打包 ---
+rem --- 5. 前端语法自检（有 node 就查，没有就跳过）---
+node --check "youthelper\webui\app.js" >nul 2>&1
+if errorlevel 1 (
+    echo [错误] app.js 有语法错误，打包出来界面会白屏。
+    node --check "youthelper\webui\app.js"
+    pause
+    exit /b 1
+)
+
+rem --- 6. 打包 ---
 echo [5/5] 开始打包（约 2-5 分钟；exe 会比较大，因为内置了语音模型）…
 python -m PyInstaller --noconfirm --clean --onefile --windowed ^
   --name "优题助手" ^
