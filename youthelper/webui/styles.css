@@ -418,7 +418,7 @@ background:var(--grad-brand);transition:width .35s var(--ease)}
 .v-text{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .v-score{font-weight:700;color:var(--brand);white-space:nowrap}
 
-/* 连不上本机服务时的引导页（页面本身可以放在 GitHub Pages 上） */
+/* 连不上本机服务时的引导页 */
 .connect-box{position:fixed;inset:0;z-index:95;display:flex;align-items:center;
 justify-content:center;background:rgba(48,49,51,.45)}
 .connect-card{width:min(460px,92vw);background:var(--surface);border:1px solid var(--line-soft);
