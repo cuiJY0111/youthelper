@@ -5,9 +5,13 @@ FROM python:3.11-slim
 WORKDIR /app
 
 COPY youthelper/ /app/youthelper/
-COPY desktop.py run.py /app/
+COPY desktop.py run.py prep_bundle.py /app/
 
-RUN pip install --no-cache-dir edge-tts
+# 语音能力跟 exe 保持一致：piper 离线引擎 + 英文语音模型 + ffmpeg 一起装上。
+# 模型从 hf-mirror.com 拿（huggingface.co 在国内连不通），拉不到也不影响在线语音。
+RUN pip install --no-cache-dir edge-tts piper-tts onnxruntime imageio-ffmpeg \
+    && (python prep_bundle.py || echo "警告：语音模型没拉下来，在线语音仍可用") \
+    && rm -rf /root/.cache/pip
 
 ENV PYTHONUNBUFFERED=1 \
     PYTHONPATH=/app \
