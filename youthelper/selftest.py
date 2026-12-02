@@ -442,6 +442,148 @@ def test_security_basics():
         webapp._SERVICE_TOKEN["value"] = old_tok
 
 
+def test_multi_user_sessions():
+    """多人会话：每人一份账号，凭证只在自己的浏览器里，服务器不落盘。"""
+    import os
+    import tempfile
+    from youthelper import config as cfgmod
+    from youthelper import webapp
+    from youthelper.api import APIError
+
+    old_home = os.environ.get("YOUTHELPER_HOME")
+    tmp = tempfile.mkdtemp(prefix="yh-session-")
+    os.environ["YOUTHELPER_HOME"] = tmp
+    cfg_path = os.path.join(tmp, "config.json")
+    try:
+        cfgmod.CONFIG_PATH = cfg_path
+        webapp._state["cfg"] = cfgmod.Config(cfg_path)
+        webapp._state["api"] = None
+
+        # 假 API：不联网，只把登录信息记下来
+        class _FakeAPI:
+            def __init__(self, base=None, ua=None):
+                self.http = type("H", (), {})()
+                self.http.headers = {}
+                self.account = ""
+                self._passwd = ""
+                self.name = ""
+                self.student_id = None
+
+            def _set_auth(self, t):
+                self.http.headers["Authorization"] = t
+
+            def login(self, account, passwd, entrance=1):
+                self.account = account
+                self._passwd = passwd
+                self.name = "同学" + str(account)
+                self.student_id = 1
+                self._set_auth("tok-" + str(account))
+                return {"authorization": "tok-" + str(account),
+                        "name": self.name, "student_id": 1}
+
+            def login_by_token(self, t):
+                self._set_auth(t)
+
+            def set_credentials(self, account, passwd):
+                self.account = account or self.account
+                self._passwd = passwd or self._passwd
+                return self
+
+            def profile(self):
+                return {"name": self.name, "student_id": self.student_id}
+
+        real_api = webapp.YouTiAPI
+        webapp.YouTiAPI = _FakeAPI
+        try:
+            # 1) 局域网访客没登录时，绝不能借用主人账号
+            webapp._ctx.local = False
+            webapp._ctx.session = None
+            webapp._ctx.api = None
+            try:
+                webapp._get_api()
+                check("session/访客未登录不能借用主人账号", False, "居然拿到了账号")
+            except APIError as e:
+                check("session/访客未登录不能借用主人账号", "尚未登录" in str(e), str(e))
+
+            # 2) 访客登录 → 生成会话；服务器不写任何账号文件
+            r = webapp.action_login("stu1", "pw1", remember=True)
+            check("session/访客登录拿到会话标识", bool(r.get("sid")), r)
+            check("session/访客登录会话进内存",
+                  r.get("sid") in webapp._SESSIONS, list(webapp._SESSIONS))
+            on_disk = ""
+            if os.path.exists(cfg_path):
+                on_disk = open(cfg_path, "r", encoding="utf-8").read()
+            check("session/访客账号不写进服务器",
+                  "stu1" not in on_disk and "pw1" not in on_disk, on_disk[:200])
+
+            # 3) 会话里记的是访客自己的账号
+            sess = webapp._SESSIONS.get(r["sid"])
+            check("session/会话记着自己的账号",
+                  bool(sess) and sess.get("account") == "stu1"
+                  and sess.get("password") == "pw1",
+                  sess.get("account") if sess else None)
+
+            # 4) 请求头 / Cookie 都能认出这个人
+            class _H:
+                def __init__(self, headers=None):
+                    self.headers = headers or {}
+                    self.client_address = ("192.168.0.99", 5555)
+                    self.path = "/api/action"
+
+            got = webapp._session_from_request(_H({"X-YH-Sid": r["sid"]}))
+            check("session/请求头能认出会话",
+                  got is not None and got.get("sid") == r["sid"], bool(got))
+            got = webapp._session_from_request(_H({"Cookie": "yh_sid=" + r["sid"]}))
+            check("session/Cookie 能认出会话",
+                  got is not None and got.get("sid") == r["sid"], bool(got))
+            check("session/陌生标识认不出人",
+                  webapp._session_from_request(_H({"X-YH-Sid": "nope"})) is None)
+
+            # 5) 绑定之后，这个人的请求就用自己的账号
+            webapp._bind_session(_H({"X-YH-Sid": r["sid"]}))
+            check("session/绑定后拿到自己的账号",
+                  getattr(webapp._ctx, "api", None) is not None
+                  and webapp._ctx.api.account == "stu1",
+                  getattr(webapp._ctx, "api", None))
+            check("session/局域网请求被认出来", webapp._is_local_ctx() is False)
+
+            # 6) 后台提交必须用发起者自己的账号
+            job_api = webapp._new_job_api(webapp._state["cfg"], webapp._ctx.session)
+            check("session/后台提交用发起者的账号", job_api.account == "stu1",
+                  job_api.account)
+
+            # 7) 退出登录 → 会话销毁（访客退出不会动主人的配置）
+            webapp.action_logout()
+            check("session/退出后会话被销毁", r["sid"] not in webapp._SESSIONS)
+
+            # 8) 本机请求仍然沿用主人账号（命令行照常能用）
+            webapp._ctx.local = True
+            webapp._ctx.session = None
+            webapp._ctx.api = None
+            cfg = webapp._state["cfg"]
+            cfg["account"] = "owner"
+            cfg["authorization"] = "tok-owner"
+            check("session/本机沿用主人账号", webapp._get_api().account == "owner")
+
+            # 9) 改数据的动作不许用 GET（挡掉跨站偷偷提交作业）
+            check("session/改数据的动作不开放 GET",
+                  "solve_start" not in webapp._READONLY_ACTIONS
+                  and "login" not in webapp._READONLY_ACTIONS
+                  and "homework" in webapp._READONLY_ACTIONS,
+                  webapp._READONLY_ACTIONS)
+        finally:
+            webapp.YouTiAPI = real_api
+            webapp._ctx.session = None
+            webapp._ctx.api = None
+            webapp._ctx.local = True
+            webapp._SESSIONS.clear()
+    finally:
+        if old_home is None:
+            os.environ.pop("YOUTHELPER_HOME", None)
+        else:
+            os.environ["YOUTHELPER_HOME"] = old_home
+
+
 def main():
     print("=== 优题助手自检 ===")
     test_homework_rows()
@@ -453,6 +595,7 @@ def main():
     test_single_instance()
     test_solve_progress()
     test_security_basics()
+    test_multi_user_sessions()
     print()
     if FAILS:
         print("失败 %d 项：" % len(FAILS))
