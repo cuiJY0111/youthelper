@@ -584,6 +584,63 @@ def test_multi_user_sessions():
             os.environ["YOUTHELPER_HOME"] = old_home
 
 
+
+    # 10) 本机浏览器能自动拿到访问令牌，局域网访客拿不到
+    from youthelper import webapp
+    own = sorted(webapp._own_ips())
+    check('token/回环地址算本机', webapp._is_local_addr('127.0.0.1') is True)
+    check('token/本机自己的局域网 IP 算本机',
+          webapp._is_local_addr(own[-1]) is True, own)
+    check('token/别的机器的 IP 不算本机',
+          webapp._is_local_addr('192.168.199.77') is False)
+    old_tok = webapp._SERVICE_TOKEN.get('value')
+    try:
+        webapp._SERVICE_TOKEN['value'] = 'tok-local-1'
+        p_local = webapp._ping_payload(local=True)
+        p_remote = webapp._ping_payload(local=False)
+        check('token/本机探针会带上访问令牌', p_local.get('token') == 'tok-local-1', p_local)
+        check('token/远端探针拿不到访问令牌', 'token' not in p_remote, p_remote)
+        webapp._SERVICE_TOKEN['value'] = ''
+        p_none = webapp._ping_payload(local=True)
+        check('token/没设令牌时不带这个字段', 'token' not in p_none, p_none)
+    finally:
+        webapp._SERVICE_TOKEN['value'] = old_tok
+
+
+
+    # 11) 退出登录要真的把磁盘上的密文清掉
+    import tempfile
+    import os as _os
+    from youthelper import config as cfgmod
+    _old_home = _os.environ.get('YOUTHELPER_HOME')
+    _tmp = tempfile.mkdtemp(prefix='yh-logout-')
+    _os.environ['YOUTHELPER_HOME'] = _tmp
+    try:
+        _p = _os.path.join(_tmp, 'config.json')
+        _c = cfgmod.Config(_p)
+        _c['account'] = 'someone'
+        _c['password'] = 'secret-pw'
+        _c['authorization'] = 'tok-abc'
+        _c.save()
+        _raw = open(_p, 'r', encoding='utf-8').read()
+        check('logout/退出前密文在盘上', 'password_enc' in _raw and 'authorization_enc' in _raw)
+        _c2 = cfgmod.Config(_p)
+        check('logout/退出前能读回口令', _c2.get('password') == 'secret-pw')
+        _c2['authorization'] = ''
+        _c2['password'] = ''
+        _c2['authorization_enc'] = ''
+        _c2['password_enc'] = ''
+        _c2.save()
+        _c3 = cfgmod.Config(_p)
+        check('logout/退出后口令真的没了', not _c3.get('password'))
+        check('logout/退出后令牌真的没了', not _c3.get('authorization'))
+    finally:
+        if _old_home is None:
+            _os.environ.pop('YOUTHELPER_HOME', None)
+        else:
+            _os.environ['YOUTHELPER_HOME'] = _old_home
+
+
 def main():
     print("=== 优题助手自检 ===")
     test_homework_rows()
