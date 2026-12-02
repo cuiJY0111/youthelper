@@ -1,3 +1,9 @@
 __pycache__/
 *.pyc
 out/
+
+# 打包用的内置资源（语音模型很大，不进版本库；用 prep_bundle.py 生成）
+_bundle/
+build/
+dist/
+*.spec
