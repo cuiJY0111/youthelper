@@ -37,7 +37,7 @@ def _find_webui():
 WEBUI_DIR = _find_webui()
 
 
-APP_VERSION = "1.7.0"
+APP_VERSION = "1.7.1"
 
 _state = {"api": None, "cfg": None, "lock": threading.Lock()}
 
@@ -147,10 +147,55 @@ def _get_api(require_login=True):
 # 账号口令由浏览器自己保管；主人账号的配置只对本机生效。
 
 
+_OWN_IPS = set()
+
+
+def _own_ips():
+    """本机自己的地址（127.0.0.1 + 本机出网用的局域网 IP）。
+
+    主人从局域网地址打开自己的服务时，请求的来源 IP 就是本机的局域网 IP，
+    也算「本机」；同学从别的机器来，来源 IP 不同，照样得自己登录。
+    """
+    if _OWN_IPS:
+        return _OWN_IPS
+    ips = {"127.0.0.1", "::1", "localhost"}
+    try:
+        import socket
+        host = socket.gethostname()
+        # 本机各网卡上的地址（无线、有线、虚拟机网卡都可能不止一个）
+        try:
+            ips.update(socket.gethostbyname_ex(host)[2])
+        except Exception:
+            pass
+        try:
+            for info in socket.getaddrinfo(host, None, socket.AF_INET):
+                ips.add(info[4][0])
+        except Exception:
+            pass
+        # 出网用的地址（有时和上面列的不一样）
+        try:
+            s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            try:
+                s.connect(("8.8.8.8", 80))
+                ips.add(s.getsockname()[0])
+            finally:
+                s.close()
+        except Exception:
+            pass
+    except Exception:
+        pass
+    _OWN_IPS.update(ips)
+    return _OWN_IPS
+
+
 def _is_local_addr(ip):
     """这个请求是不是从本机发出来的。"""
     ip = (ip or "").strip().lower()
-    return ip in ("", "127.0.0.1", "::1", "localhost") or ip.startswith("127.")
+    if not ip or ip in ("127.0.0.1", "::1", "localhost"):
+        return True
+    if ip.startswith("127."):
+        return True
+    return ip in _own_ips()
 
 
 def _is_local_ctx():
@@ -316,6 +361,10 @@ def action_logout():
         cfg["authorization"] = ""
         cfg["password"] = ""
         cfg["remember_password"] = False
+        # 密文也要一起清：只清明文的话，save() 会把旧的 *_enc 留在文件里，
+        # 下次启动又把它解出来 —— 界面说「清除了登录信息」，磁盘上其实没清。
+        cfg["authorization_enc"] = ""
+        cfg["password_enc"] = ""
         cfg.save()
         _state["api"] = None
     return {"ok": True}
@@ -808,8 +857,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._static(u.path[1:])
         if u.path == "/api/ping":
             # 单实例探针：桌面版靠它判断「已经开着就只唤起浏览器」
-            return self._json({"app": "youthelper", "pid": os.getpid(),
-                               **app_info()})
+            return self._json(_ping_payload(
+                _is_local_addr(self.client_address[0] if self.client_address else "")))
         if u.path == "/api/action":
             q = parse_qs(u.query)
             name = (q.get("action") or [""])[0]
@@ -990,6 +1039,21 @@ def _account_from_token(token):
         return parse_token(token).get("account", "")
     except Exception:
         return ""
+
+
+def _ping_payload(local=False):
+    """单实例探针的返回内容。
+
+    只有**从本机发来的**请求才附带访问令牌：主人双击 exe 后不用手工填令牌；
+    局域网/公网的访客拿不到。跨站网页读不到这个响应（CORS 只放行本机来源），
+    所以不构成泄露 —— 令牌依然是防「别的网站借你的浏览器提交作业」的关键。
+    """
+    info = {"app": "youthelper", "pid": os.getpid(), **app_info()}
+    if local:
+        tok = _SERVICE_TOKEN.get("value") or ""
+        if tok:
+            info["token"] = tok
+    return info
 
 
 def _service_token_ok(handler, extra=""):
