@@ -37,7 +37,7 @@ def _find_webui():
 WEBUI_DIR = _find_webui()
 
 
-APP_VERSION = "1.7.1"
+APP_VERSION = "1.8.0"
 
 _state = {"api": None, "cfg": None, "lock": threading.Lock()}
 
@@ -65,7 +65,7 @@ _UNLOCKED = {"solve", "solve_start", "solve_status", "solve_cancel"}
 # 改数据的（登录、提交、退出等）必须 POST —— 别的网站没法拿一个
 # 随手做的链接，借别人的浏览器偷偷替他提交作业。
 _READONLY_ACTIONS = {"ping", "session", "profile", "homework", "library",
-                     "paper", "report", "info", "doctor", "share"}
+                     "paper", "report", "info", "doctor"}
 
 
 class _JobCancelled(Exception):
@@ -976,40 +976,13 @@ def _dispatch(name, payload):
         return action_export_all(arg("format", "html"), arg("cat") or "homework")
     if name == "doctor":
         avail = detect_backends(arg("tts_cmd"))
-        return {"ok": True, "engines": [
+        return {"ok": True, "ready": bool(avail), "engines": [
             {"name": b.name, "label": b.label, "hint": b.hint,
              "available": b.available(), "detail": b.detail() if b.available() else ""}
             for b in BACKENDS],
             "active": avail[0].name if avail else "",
             "ffmpeg": bool(ffmpeg_path()),
             "cmd": bool(arg("tts_cmd"))}
-    if name == "share":
-        # 「分享给同学」需要的信息：局域网地址、分享链接、访问令牌
-        cfg = _state["cfg"] or Config()
-        _state["cfg"] = cfg
-        ip = lan_ip()
-        port = _state.get("port") or 8770
-        host = _state.get("host") or "127.0.0.1"
-        tok = _SERVICE_TOKEN.get("value") or str(cfg.get("share_token") or "")
-        links = []
-        for h in (ip, host):
-            if h and h != "0.0.0.0" and h not in [x.split("//")[-1].split("/")[0] for x in links]:
-                links.append("http://%s:%d/" % (h, port))
-        share = ""
-        if links and tok:
-            share = links[0] + "?token=" + tok
-        return {
-            "ok": True,
-            "host": host,
-            "port": port,
-            "lan_ip": ip,
-            "links": links,
-            "token": tok,
-            "token_required": bool(tok),
-            "share_link": share,
-            "public_hint": "同一局域网里的同学可以直接打开上面的地址；"
-                           "异地访问需要 HTTPS 隧道（否则浏览器会拦下 http 请求）。",
-        }
     if name == "logout":
         return action_logout()
     if name == "shutdown":
