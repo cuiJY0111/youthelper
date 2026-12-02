@@ -13,10 +13,12 @@ import sys
 import zipfile
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
-DEFAULT_OUT = os.path.join(os.path.dirname(ROOT), "优题助手_v1.6.0.zip")
+DEFAULT_OUT = os.path.join(os.path.dirname(ROOT), "优题助手_v1.8.0.zip")
 OUT = os.path.abspath(sys.argv[1]) if len(sys.argv) > 1 else DEFAULT_OUT
 
-EXCLUDE_DIRS = {"build", "build_smoke", "dist", "__pycache__", ".git", ".idea"}
+# _bundle 里是语音模型（63MB）和 ffmpeg，只在打包时用，不进源码包
+EXCLUDE_DIRS = {"build", "build_smoke", "dist", "__pycache__", ".git", ".idea",
+                 "_bundle"}
 EXCLUDE_EXT = {".pyc", ".pyo", ".log"}
 
 
