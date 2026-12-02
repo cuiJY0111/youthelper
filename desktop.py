@@ -7,6 +7,8 @@
         --name 优题助手 --add-data "youthelper/webui;youthelper/webui" desktop.py
 
 双击 exe 即启动本地服务并自动打开浏览器；已在运行时会直接唤起浏览器。
+
+    优题助手.exe --selftest    只跑一遍自检（弹窗看结果），不开服务
 """
 import os
 import sys
@@ -18,7 +20,8 @@ if HERE not in sys.path:
 
 
 def _parse_args(argv):
-    opts = {"host": "127.0.0.1", "port": None, "browser": True, "token": None}
+    opts = {"host": "127.0.0.1", "port": None, "browser": True, "token": None,
+            "selftest": False}
     i = 0
     while i < len(argv):
         a = argv[i]
@@ -36,6 +39,8 @@ def _parse_args(argv):
         elif a == "--token" and i + 1 < len(argv):
             opts["token"] = argv[i + 1]
             i += 1
+        elif a == "--selftest":
+            opts["selftest"] = True
         elif a in ("--help", "-h"):
             print(__doc__)
             raise SystemExit(0)
@@ -48,6 +53,10 @@ def main():
 
     opts = _parse_args(sys.argv[1:])
     log(f"启动参数 {opts}")
+    if opts.get("selftest"):
+        from youthelper.desktop import run_selftest
+
+        return run_selftest()
     return launch(host=opts["host"], port=opts["port"], open_browser=opts["browser"],
                   token=opts.get("token"))
 
