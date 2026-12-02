@@ -824,8 +824,6 @@ async function runSolve(opts) {
   try {
     const j = await api('solve_start', {
       paper_id: opts.paper_id, homework_id: opts.homework_id, submit: true,
-    const j = await api('solve_start', {
-      paper_id: opts.paper_id, homework_id: opts.homework_id, submit: true,
       use_voice: state.tts.useVoice });
     openProgress(j.job_id);
     await pollSolve(j.job_id);
