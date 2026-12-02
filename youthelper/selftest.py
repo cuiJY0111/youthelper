@@ -173,8 +173,9 @@ def test_report_fallback():
 
     from youthelper.api import YouTiAPI
 
-    src = inspect.getsource(YouTiAPI.paper_report_best)
-    order = [k for k in ("paper_id", "hid", "homework_id") if k in src]
+    # 用代码对象的常量来判断，不看源码：打包成 exe 之后 inspect.getsource 会直接报错
+    consts = " ".join(str(c) for c in YouTiAPI.paper_report_best.__code__.co_consts)
+    order = [k for k in ("paper_id", "hid", "homework_id") if k in consts]
     check("paper_report_best/阶梯回退存在", len(order) >= 2, order)
     check("paper_report_best/带 homework_id 参数",
           "homework_id" in inspect.signature(YouTiAPI.paper_report_best).parameters)
@@ -641,6 +642,77 @@ def test_multi_user_sessions():
             _os.environ['YOUTHELPER_HOME'] = _old_home
 
 
+def test_bundled_voice():
+    """内置语音资源：语音模型、ffmpeg、引擎兜底链。"""
+    import tempfile
+    import wave
+
+    from youthelper import voice
+
+    assets = voice._assets()
+    check('voice/_assets 定位到目录', isinstance(assets, str) and len(assets) > 0, assets)
+
+    ff = voice.ffmpeg_path()
+    check('voice/ffmpeg 路径可判定', ff is None or os.path.isfile(ff), ff)
+
+    model = voice.PiperBackend._find_model()
+    check('voice/语音模型可定位',
+          model is None or (os.path.isfile(model) and model.endswith('.onnx')), model)
+
+    if model:
+        check('voice/piper 引擎就绪', voice.PiperBackend().available(), model)
+
+    # 真跑一次 piper：模型加载 + 合成 + 转 16k，
+    # 这是「打包后 espeak 数据、运行库、模型都齐了」的唯一硬证据
+    if model and voice.PiperBackend().available():
+        try:
+            import tempfile as _tf
+
+            wav, _eng = voice.synthesize('Hello, this is a test.', backend='piper',
+                                        workdir=_tf.mkdtemp(prefix='yh-piper-'))
+            check('voice/piper 真能合成出音频',
+                  os.path.isfile(wav) and os.path.getsize(wav) > 1000, wav)
+        except Exception as e:
+            check('voice/piper 真能合成出音频', False, e)
+
+    class _Boom(voice.TTSBackend):
+        name = 'boom'
+        label = '会失败的引擎'
+
+        def available(self):
+            return True
+
+        def synth(self, text, workdir):
+            raise RuntimeError('故意失败')
+
+    class _Ok(voice.TTSBackend):
+        name = 'ok'
+        label = '能用的引擎'
+
+        def available(self):
+            return True
+
+        def synth(self, text, workdir):
+            out = os.path.join(workdir, 'ok.wav')
+            with wave.open(out, 'wb') as w:
+                w.setnchannels(1)
+                w.setsampwidth(2)
+                w.setframerate(16000)
+                w.writeframes(b'\x00\x00' * 1600)
+            return out
+
+    old = voice.BACKENDS
+    voice.BACKENDS = [_Boom(), _Ok()]
+    try:
+        dst, eng = voice.synthesize('测试', workdir=tempfile.mkdtemp(prefix='yh-st-'))
+        check('voice/首选引擎失败自动兜底', eng.name == 'ok', eng.name)
+        check('voice/兜底后产出文件', os.path.isfile(dst), dst)
+    except Exception as e:
+        check('voice/首选引擎失败自动兜底', False, e)
+    finally:
+        voice.BACKENDS = old
+
+
 def main():
     print("=== 优题助手自检 ===")
     test_homework_rows()
@@ -653,6 +725,7 @@ def main():
     test_solve_progress()
     test_security_basics()
     test_multi_user_sessions()
+    test_bundled_voice()
     print()
     if FAILS:
         print("失败 %d 项：" % len(FAILS))
