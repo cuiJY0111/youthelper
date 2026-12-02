@@ -12,13 +12,16 @@
 
 引擎按可用性自动检测，顺序：
 
-    1. edge-tts   —— pip install edge-tts，免费无 key，需联网，音质最好
-    2. piper      —— pip install piper-tts，本地离线，需额外下载语音模型
+    1. edge-tts   —— 免费无 key，需联网，音质最好
+    2. piper      —— 本地离线，语音模型已随程序一起打包，开箱即用
     3. 系统 TTS    —— Windows 用 System.Speech（零安装），macOS 用 `say`
 
-音频转 16k 单声道 WAV 有三级兜底，不需要用户装 ffmpeg：
+合成时首选引擎如果失败（断网、被墙等），会自动换一个引擎重试，
+所以口语题不会因为某个引擎临时抽风就整份交不了。
 
-    ffmpeg → 纯 Python 重采样（WAV 源）→ miniaudio 解码（mp3 等压缩源）
+音频转 16k 单声道 WAV 有三级兜底：
+
+    ffmpeg（已随程序打包）→ 纯 Python 重采样（WAV 源）→ miniaudio 解码（mp3 等压缩源）
 """
 import base64
 import os
@@ -67,7 +70,30 @@ def _run(cmd, **kw):
     return subprocess.run(cmd, capture_output=True, text=True, **kw)
 
 
+def _assets(*parts):
+    """内置资源目录。
+
+    打包成 exe 后资源在 PyInstaller 的临时解压目录（sys._MEIPASS）里；
+    源码运行时在项目下的 _bundle 目录里。两边结构一致：
+
+        _bundle/voices/*.onnx    语音模型
+        _bundle/bin/ffmpeg.exe   音频转换工具
+    """
+    if getattr(sys, "frozen", False):
+        base = os.path.join(getattr(sys, "_MEIPASS", os.path.dirname(sys.executable)),
+                            "assets")
+    else:
+        base = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                            "_bundle")
+    return os.path.join(base, *parts)
+
+
 def ffmpeg_path():
+    """ffmpeg 路径：先用随程序打包的那份，再用系统里装的。"""
+    name = "ffmpeg.exe" if _IS_WIN else "ffmpeg"
+    bundled = _assets("bin", name)
+    if os.path.isfile(bundled):
+        return bundled
     return shutil.which("ffmpeg")
 
 
@@ -209,7 +235,11 @@ class EdgeTTSBackend(TTSBackend):
             comm = edge_tts.Communicate(text, self.voice)
             await comm.save(out)
 
-        asyncio.run(run())
+        # 微软的语音服务有时连不上（断网 / 被墙），别让它把整个流程卡死
+        try:
+            asyncio.run(asyncio.wait_for(run(), timeout=40))
+        except asyncio.TimeoutError:
+            raise RuntimeError("在线语音合成超时（网络不通）")
         if not os.path.isfile(out) or os.path.getsize(out) < 1024:
             raise RuntimeError("edge-tts 未产出有效音频")
         return out
@@ -225,11 +255,17 @@ class PiperBackend(TTSBackend):
 
     @staticmethod
     def _find_model():
-        env = os.environ.get("PIPER_VOICES") or os.path.expanduser("~/.local/share/piper")
-        if os.path.isdir(env):
-            for fn in sorted(os.listdir(env)):
-                if fn.endswith(".onnx") and fn.startswith("en_"):
-                    return os.path.join(env, fn)
+        """找语音模型：先找随程序打包的那份，再找用户自己下载的。"""
+        for folder in (_assets("voices"),
+                       os.environ.get("PIPER_VOICES") or
+                       os.path.expanduser("~/.local/share/piper")):
+            if not folder or not os.path.isdir(folder):
+                continue
+            names = sorted(os.listdir(folder))
+            for pref in ("en_", ""):
+                for fn in names:
+                    if fn.endswith(".onnx") and fn.startswith(pref):
+                        return os.path.join(folder, fn)
         return None
 
     def available(self):
@@ -252,15 +288,25 @@ class PiperBackend(TTSBackend):
             if r.returncode != 0:
                 raise RuntimeError(f"piper 失败：{r.stderr.strip()[:200]}")
         else:
-            import piper
-            from piper import PiperVoice
-
-            voice = PiperVoice.load(self.model)
-            with wave.open(out, "wb") as wf:
-                voice.synthesize(text, wf)
+            self._synth_python(text, out)
         if not os.path.isfile(out) or os.path.getsize(out) < 1024:
             raise RuntimeError("piper 未产出有效音频")
         return out
+
+    def _synth_python(self, text, out):
+        """用 piper 的 Python 接口合成（打包成 exe 后走这条路）。"""
+        from piper import PiperVoice
+
+        voice = PiperVoice.load(self.model)
+        # 不同版本接口不一样：新版 synthesize_wav(text, wave 对象)，旧版 synthesize(text, wave 对象)
+        fn = getattr(voice, "synthesize_wav", None)
+        if fn is None:
+            fn = voice.synthesize
+        try:
+            fn(text, out)                      # 有些版本直接收路径
+        except (TypeError, AttributeError, ValueError):
+            with wave.open(out, "wb") as wf:
+                fn(text, wf)
 
 
 class SystemTTSBackend(TTSBackend):
@@ -402,17 +448,33 @@ def synthesize(text, workdir=None, backend=None, voice=None, cmd=None):
     backend: 指定引擎名；None = 自动检测。
     voice:   覆盖引擎默认音色（仅 edge-tts 生效）。
     cmd:     自定义命令模板（backend="cmd" 时使用）。
+
+    首选引擎失败时会自动换下一个可用的引擎重试，全部失败才报错 ——
+    口语题不能因为某个引擎临时抽风就整份交不了。
     """
     if not text or not text.strip():
         raise RuntimeError("待合成文本为空")
     tmp = workdir or tempfile.mkdtemp(prefix="youthelper-tts-")
     os.makedirs(tmp, exist_ok=True)
 
-    eng = get_backend(backend, cmd)
-    if voice and isinstance(eng, EdgeTTSBackend):
-        eng.voice = voice
+    first = get_backend(backend, cmd)
+    order = [first]
+    for b in detect_backends():
+        if b.name != first.name:
+            order.append(b)
 
-    src = eng.synth(text.strip(), tmp)
     dst = os.path.join(tmp, "tts_16k.wav")
-    to_wav16k(src, dst)
-    return dst, eng
+    last = None
+    for eng in order:
+        try:
+            if voice and isinstance(eng, EdgeTTSBackend):
+                eng.voice = voice
+            src = eng.synth(text.strip(), tmp)
+            to_wav16k(src, dst)
+            if eng is not first:
+                _log(f"[voice] {first.label} 失败，已改用 {eng.label}")
+            return dst, eng
+        except Exception as e:
+            last = e
+            _log(f"[voice] {eng.label} 失败：{e}")
+    raise RuntimeError("所有语音引擎都没能合成成功：%s" % (last,))
