@@ -9,14 +9,14 @@ const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
 const state = {
   view: 'login',
   profile: null,
-  owner: false,            // 是不是这台电脑的主人（主人可以分享给同学）
+  owner: false,            // 是不是这台电脑的主人
   account: '',             // 当前登录的账号
   homeworks: [],
   papers: [],
   versionsets: [],
   current: null,          // {paperId, homeworkId, paper}
   busy: false,
-  tts: { backend: '', cmd: '', voice: '', useVoice: true, engines: [], active: '', ffmpeg: false },
+  tts: { useVoice: true, ready: false },   // 语音只留开关和状态，界面不问技术细节
   hwCat: 'homework',       // 'homework' 作业 | 'exam' 模拟考试
   hwTab: 'todo',           // todo | makeup | done | expired
   hwBuckets: null,         // 后端返回的四组作业
@@ -824,8 +824,9 @@ async function runSolve(opts) {
   try {
     const j = await api('solve_start', {
       paper_id: opts.paper_id, homework_id: opts.homework_id, submit: true,
-      use_voice: state.tts.useVoice, tts_backend: state.tts.backend || null,
-      voice: state.tts.voice || null });
+    const j = await api('solve_start', {
+      paper_id: opts.paper_id, homework_id: opts.homework_id, submit: true,
+      use_voice: state.tts.useVoice });
     openProgress(j.job_id);
     await pollSolve(j.job_id);
   } catch (e) {
@@ -1035,36 +1036,26 @@ function download(content, filename) {
   setTimeout(() => URL.revokeObjectURL(a.href), 2000);
 }
 
-/* ------------------------------------------------------------- TTS 引擎 */
-/* 界面里只说人话：引擎代号、安装命令、命令行参数一律不出现 */
-const ENGINE_FRIENDLY = {
-  edge:   { name: '在线语音合成', note: '联网使用，音质最好' },
-  piper:  { name: '离线语音合成', note: '完全离线使用' },
-  system: { name: '电脑自带语音', note: '系统自带，不用安装' },
-  cmd:    { name: '自定义语音', note: '' },
-};
-
+/* ------------------------------------------------------------- 语音状态 */
+/* 界面只说人话：引擎代号、安装命令、命令行参数一律不出现 */
 async function loadTts() {
   try {
     const d = await api('doctor');
-    state.tts.engines = d.engines || [];
-    state.tts.active = d.active || '';
-    state.tts.ffmpeg = !!d.ffmpeg;
-    if (!state.tts.backend && d.active) state.tts.backend = d.active;
-    saveTtsPrefs({});
-  } catch (e) { /* 忽略 */ }
+    state.tts.ready = !!d.ready;
+  } catch (e) {
+    state.tts.ready = false;
+  }
   refreshTtsBadge();
 }
 
 function refreshTtsBadge() {
   const el = $('#tts-badge');
   if (!el) return;
-  if (!state.tts.engines.length) { el.hidden = true; return; }
-  const on = state.tts.useVoice && state.tts.active;
+  const on = state.tts.useVoice && state.tts.ready;
   el.hidden = false;
   el.className = 'chip';
   el.innerHTML = `<span class="dot ${on ? '' : 'off'}"></span>` +
-    `<span>${on ? '语音评分已就绪' : '语音评分已关闭'}</span>`;
+    `<span>${on ? '语音评分已就绪' : (state.tts.ready ? '语音评分已关闭' : '语音评分不可用')}</span>`;
 }
 
 /* ------------------------------------------------------------- 设置 */
@@ -1093,19 +1084,7 @@ function viewSettings() {
         <input type="checkbox" id="tts-on" ${state.tts.useVoice ? 'checked' : ''}>
         自动合成语音并提交（默认开启）
       </label>
-      <div class="stack" id="tts-engines"></div>
-      <div class="btn-group" style="margin-top:14px">
-        <button class="btn" id="tts-test">检测语音功能</button>
-        <span class="faint small">口语题需要录音才能得分</span>
-      </div>
-      <details style="margin-top:12px">
-        <summary class="small muted">高级选项</summary>
-        <div class="field" style="margin-top:10px">
-          <label for="tts-voice">指定音色</label>
-          <input id="tts-voice" placeholder="留空则使用默认音色" value="${esc(state.tts.voice || '')}">
-          <div class="faint small">想换一种朗读声音时填英文音色名，例如 Brian、Sonia</div>
-        </div>
-      </details>
+      <div class="faint small" id="tts-state"></div>
     </div>
 
     <div class="card">
@@ -1129,21 +1108,9 @@ function viewSettings() {
     </div>
 
     <div class="card">
-      <h3>分享给同学</h3>
-      <div class="desc">让同一局域网里的同学也能用。把下面的地址发给他们，打开就能连上你电脑上的优题助手。</div>
-      <div class="stack" id="share-box">
-        <div class="faint small">正在读取本机地址…</div>
-      </div>
-      <div class="faint small" style="margin-top:10px">
-        每个人用<b>自己的优题网账号</b>登录：账号信息只存在各自的浏览器里，
-        服务器不会保存同学的账号，也看不到同学的作业。
-      </div>
-    </div>
-
-    <div class="card">
       <h3>账号保存在哪里</h3>
       <div class="desc">你在这里登录的优题网账号，凭证只保存在这台设备的浏览器里；
-        服务器只在内存里记一个会话标识，服务重启就失效，不会写成文件。</div>
+        程序只在内存里记一个会话，关掉就失效，不会写成文件。</div>
       <div class="faint small" style="margin-top:8px">勾了「记住我」时，账号和密码会存在这台设备的浏览器本地存储里，只有这台设备能用。</div>
     </div>
 
@@ -1153,34 +1120,14 @@ function viewSettings() {
       <div class="small muted">你的账号数据始终留在本机，语音评分由优题网自己的服务完成。</div>
     </div>`;
 
-  // 语音引擎列表
-  const box = $('#tts-engines');
-  box.innerHTML = state.tts.engines.length ? state.tts.engines.map(e => {
-    const f = ENGINE_FRIENDLY[e.name] || { name: '语音合成方式', note: '' };
-    return `
-    <label class="switch" style="padding:7px 0">
-      <input type="radio" name="tts-be" value="${e.name}" ${state.tts.backend === e.name ? 'checked' : ''}>
-      <span><b>${esc(f.name)}</b>
-        ${e.available ? `<span class="pill ok">可用</span> <span class="faint small">${esc(f.note)}</span>`
-                       : `<span class="pill">不可用</span> <span class="faint small">${esc(f.note || '换一个试试')}</span>`}</span>
-    </label>`;
-  }).join('') : '<div class="faint small">本机暂时没有可用的语音合成方式，口语题将无法得分。</div>';
-
-  $$('input[name=tts-be]').forEach(r => r.onchange = () => {
-    state.tts.backend = r.value; saveTtsPrefs({ backend: r.value }); refreshTtsBadge();
-  });
+  // 语音状态：只说能不能用，不暴露实现细节
+  const st = $('#tts-state');
+  if (st) {
+    st.textContent = state.tts.ready
+      ? '语音功能已经准备好了，不用另外安装任何东西。'
+      : '语音功能暂时不可用，口语题可能无法得分。';
+  }
   $('#tts-on').onchange = e => { state.tts.useVoice = e.target.checked; saveTtsPrefs({ useVoice: e.target.checked }); refreshTtsBadge(); };
-  $('#tts-voice').onchange = e => { state.tts.voice = e.target.value.trim(); saveTtsPrefs({ voice: state.tts.voice }); };
-  $('#tts-test').onclick = async () => {
-    toast('正在检测…');
-    try {
-      const d = await api('doctor');
-      const usable = (d.engines || []).filter(e => e.available);
-      toast(usable.length ? '语音功能正常，可以给口语题打分'
-                           : '本机暂时没有可用的语音合成方式，口语题将无法得分',
-            usable.length ? 'ok' : 'err');
-    } catch (e) { toast(e.message, 'err'); }
-  };
 
   $$('[data-theme-set]').forEach(b => b.onclick = () => { applyTheme(b.dataset.themeSet); viewSettings(); });
   $('#s-logout').onclick = async () => {
@@ -1189,30 +1136,6 @@ function viewSettings() {
     clearSession(); toast('已退出登录', 'ok'); restoreSession();
   };
 
-  // 分享给同学：显示局域网地址与分享链接
-  const sbox = $('#share-box');
-  if (sbox) {
-    (async () => {
-      try {
-        const d = await api('share');
-        const links = (d.links || []).map(u => `
-          <div class="spread"><span class="mono">${esc(u)}</span>
-            <button class="btn" data-copy="${esc(u)}">复制</button></div>`).join('');
-        const share = d.share_link ? `
-          <div class="spread" style="margin-top:6px"><span class="mono">${esc(d.share_link)}</span>
-            <button class="btn" data-copy="${esc(d.share_link)}">复制</button></div>
-          <div class="faint small" style="margin-top:6px">带令牌的那条直接发给同学，他们打开就连上了</div>` : '';
-        sbox.innerHTML = links + share +
-          `<div class="faint small" style="margin-top:8px">${esc(d.public_hint || '')}</div>`;
-        sbox.querySelectorAll('[data-copy]').forEach(b => b.onclick = async () => {
-          try { await navigator.clipboard.writeText(b.dataset.copy); toast('已复制', 'ok'); }
-          catch (e) { toast('复制失败，请手动选中复制', 'err'); }
-        });
-      } catch (e) {
-        sbox.innerHTML = '<div class="faint small">读取失败：' + esc(e.message) + '</div>';
-      }
-    })();
-  }
 }
 
 /* ------------------------------------------------------------- 快捷键 */
@@ -1259,9 +1182,8 @@ async function restoreSession() {
 }
 
 const _prefs = ttsPrefs();
-Object.assign(state.tts, _prefs);
-// 自定义命令引擎已经不在界面上暴露，浏览器里存的老值一并清掉
-state.tts.cmd = '';
+// 以前存过引擎名、音色、自定义命令，现在界面上都不用了，只留「要不要合成语音」这一项
+state.tts.useVoice = _prefs.useVoice !== false;
 try { localStorage.removeItem('yh-tts'); } catch (e) { /* 忽略 */ }
 saveTtsPrefs({});
 loadTts();
