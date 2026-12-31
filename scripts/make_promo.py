@@ -7,6 +7,10 @@
   * 逐帧直接管道喂给 ffmpeg，不落一堆 PNG
   * 配音用系统中文语音（微软慧慧）+ 英文（Zira）；背景音乐 numpy 合成
 
+文案走「痛点对比 + 短句 + 口号」的路子（对标 E 听说那类宣传片）：
+  从前 2 小时 -> 现在 3 分钟；语音自动合成、一键提交、成绩当场出来；
+  结尾落在「用优题 · 考优劣」这个口号上。
+
 用法：
   python scripts/make_promo.py            # 出片
   python scripts/make_promo.py --test     # 只出 3 张关键帧，用来看排版
@@ -35,10 +39,12 @@ C_BG_BOT = (9, 33, 74)
 C_TEAL = (22, 193, 200)
 C_CYAN = (96, 205, 250)
 C_WHITE = (255, 255, 255)
-C_DIM = (178, 198, 235)
+C_YELLOW = (255, 206, 84)
 C_GREEN = (34, 197, 94)
+C_DIM = (176, 196, 232)
 
-SC1, SC2, SC3, SC4 = 0.0, 4.2, 9.4, 13.6
+SLOGAN = '用优题 · 考优劣'
+SC2, SC3, SC4 = 4.2, 9.4, 13.6
 
 
 def ffmpeg_bin():
@@ -96,10 +102,8 @@ def over(base, layer):
 
 def particles(seed, n=46):
     rng = np.random.default_rng(seed)
-    out = []
-    for _ in range(n):
-        out.append((float(rng.uniform(0, W)), float(rng.uniform(0, H)), float(rng.uniform(2, 6)), float(rng.uniform(8, 34)), int(rng.uniform(40, 150))))
-    return out
+    return [(float(rng.uniform(0, W)), float(rng.uniform(0, H)), float(rng.uniform(2, 6)),
+             float(rng.uniform(8, 34)), int(rng.uniform(40, 150))) for _ in range(n)]
 
 
 PARTS = particles(7)
@@ -126,34 +130,47 @@ def load_ui():
 
 
 def load_icon(px):
-    return Image.open(ICON).convert('RGBA').resize((px, px), Image.LANCZOS)
+    return Image.open(ICON).convert('RGBA').resize((max(8, px), max(8, px)), Image.LANCZOS)
 
 
-def scene1(t):
-    img = grad_bg(W, H, C_BG_TOP, C_BG_BOT, glow=(W // 2, 420, 430, 115))
-    img = draw_parts(img, t)
-    k = ease_out(t / 0.75)
-    size = int(300 * (0.78 + 0.22 * k))
-    ic = load_icon(size)
-    cy = 400 - (1 - k) * 46 + math.sin(t * 1.5) * 7
-    img.paste(ic, (W // 2 - size // 2, int(cy - size // 2)), ic)
-    a = clamp01((t - 0.35) / 0.55)
-    ov = alpha_layer((W, H))
-    d = ImageDraw.Draw(ov)
-    d.text((W // 2, 640 + (1 - ease_out(a)) * 26), '优题助手', font=F(FONT_B, 104), fill=(255, 255, 255, int(255 * a)), anchor='mm')
-    d.text((W // 2, 744 + (1 - ease_out(a)) * 20), '英语听说作业 · 自动作答', font=F(FONT_R, 40), fill=(190, 214, 250, int(235 * a)), anchor='mm')
-    img = over(img, ov)
-    u = clamp01((t - 0.8) / 0.7)
-    if u > 0:
-        wdt = int(300 * ease_out(u))
-        ov2 = alpha_layer((W, H))
-        ImageDraw.Draw(ov2).rounded_rectangle([W // 2 - wdt // 2, 796, W // 2 + wdt // 2, 800], radius=2, fill=C_TEAL + (int(220 * u),))
-        img = over(img, ov2)
+def soft_shadow(img, box, radius, blur=26, alpha=110, off=(0, 14)):
+    m = Image.new('L', img.size, 0)
+    ImageDraw.Draw(m).rounded_rectangle([box[0] + off[0], box[1] + off[1], box[2] + off[0], box[3] + off[1]], radius=radius, fill=alpha)
+    m = m.filter(ImageFilter.GaussianBlur(blur))
+    img.paste(Image.new('RGB', img.size, (0, 0, 0)), (0, 0), m)
     return img
 
 
+def scene1(t):
+    # 痛点开场：英语听说作业，从前两小时，到三分钟
+    img = grad_bg(W, H, C_BG_TOP, C_BG_BOT, glow=(W // 2, 330, 430, 115))
+    img = draw_parts(img, t)
+    k = ease_out(t / 0.75)
+    size = int(220 * (0.80 + 0.20 * k))
+    ic = load_icon(size)
+    cy = 300 - (1 - k) * 40 + math.sin(t * 1.5) * 6
+    img.paste(ic, (W // 2 - size // 2, int(cy - size // 2)), ic)
+    ov = alpha_layer((W, H))
+    d = ImageDraw.Draw(ov)
+    a = clamp01((t - 0.3) / 0.5)
+    d.text((W // 2, 470 + (1 - ease_out(a)) * 22), '英语听说作业', font=F(FONT_B, 86), fill=(255, 255, 255, int(255 * a)), anchor='mm')
+    # 对比：从前 2 小时 -> 现在 3 分钟（两句同时在场，靠颜色分主次）
+    f2 = F(FONT_B, 54)
+    a2 = int(255 * clamp01((t - 0.85) / 0.5))
+    if a2 > 0:
+        d.text((W // 2 - 238, 596), '从前 2 小时', font=f2, fill=(146, 164, 202, a2), anchor='mm')
+        d.text((W // 2, 596), '→', font=f2, fill=C_TEAL + (a2,), anchor='mm')
+    new_a = int(255 * clamp01((t - 1.5) / 0.5))
+    if new_a > 0:
+        pop = 1.0 + 0.14 * (1 - ease_out(new_a / 255.0))
+        d.text((W // 2 + 238, 596), '现在 3 分钟', font=F(FONT_B, int(54 * pop)), fill=C_YELLOW + (new_a,), anchor='mm')
+    s_a = int(230 * clamp01((t - 2.6) / 0.6))
+    d.text((W // 2, 720), '优题助手 · ' + SLOGAN, font=F(FONT_R, 34), fill=(180, 202, 238, s_a), anchor='mm')
+    return over(img, ov)
+
+
 def scene2(t):
-    # 桌面端：真实界面截图 + 自动作答进度条 + 分数气泡
+    # 桌面端真实界面 + 自动作答进度 + 口语成绩
     k = ease_out((t - SC2) / 0.6)
     img = grad_bg(W, H, C_BG_TOP, C_BG_BOT, glow=(300, 940, 460, 90))
     img = draw_parts(img, t + 40)
@@ -182,22 +199,22 @@ def scene2(t):
     if t > SC2 + 3.0:
         bk = ease_out((t - (SC2 + 3.0)) / 0.45)
         fb2 = F(FONT_B, 36)
-        tw = d.textlength('英语口语 28/30', font=fb2)
+        tw = d.textlength('口语 28/30', font=fb2)
         bw2 = int(tw + 76)
         bx2, by2 = fx + fw - 40 - bw2, fy + fh - 132
         d.rounded_rectangle([bx2, by2, bx2 + bw2, by2 + 84], radius=42, fill=C_GREEN + (int(238 * bk),))
-        d.text((bx2 + bw2 // 2, by2 + 42), '英语口语 28/30', font=fb2, fill=(255, 255, 255, int(255 * bk)), anchor='mm')
+        d.text((bx2 + bw2 // 2, by2 + 42), '口语 28/30', font=fb2, fill=(255, 255, 255, int(255 * bk)), anchor='mm')
     img = over(img, ov)
     tx = 1240
     ov2 = alpha_layer((W, H))
     d2 = ImageDraw.Draw(ov2)
-    a = clamp01((t - (SC2 + 0.5)) / 0.6)
-    d2.text((tx, 330), '整套听说作业', font=F(FONT_B, 76), fill=(255, 255, 255, int(255 * a)), anchor='lm')
-    d2.text((tx, 430), '三分钟做完', font=F(FONT_B, 76), fill=C_TEAL + (int(255 * a),), anchor='lm')
-    items = ['自动合成标准语音', '自动提交作答', '成绩立刻回读']
+    a = clamp01((t - (SC2 + 0.45)) / 0.55)
+    d2.text((tx, 320), '语音自动合成', font=F(FONT_B, 74), fill=(255, 255, 255, int(255 * a)), anchor='lm')
+    d2.text((tx, 420), '一键提交作答', font=F(FONT_B, 74), fill=C_YELLOW + (int(255 * a),), anchor='lm')
+    items = ['不用反复录音', '不用手动提交', '成绩当场出来']
     for i, it in enumerate(items):
-        ia = clamp01((t - (SC2 + 1.1 + i * 0.45)) / 0.4)
-        y = 540 + i * 78
+        ia = clamp01((t - (SC2 + 1.0 + i * 0.42)) / 0.4)
+        y = 545 + i * 74
         d2.ellipse([tx, y - 15, tx + 30, y + 15], fill=C_TEAL + (int(235 * ia),))
         d2.text((tx + 52, y), it, font=F(FONT_R, 38), fill=(226, 238, 255, int(240 * ia)), anchor='lm')
         d2.line([tx + 6, y, tx + 14, y + 9], fill=(255, 255, 255, int(240 * ia)), width=4)
@@ -206,7 +223,7 @@ def scene2(t):
 
 
 def scene3(t):
-    # 成绩出来 + 电脑/手机都能用
+    # 成绩出来 + 电脑手机都能用
     k = ease_out((t - SC3) / 0.5)
     img = grad_bg(W, H, C_BG_TOP, C_BG_BOT, glow=(1500, 520, 470, 105))
     img = draw_parts(img, t + 90)
@@ -228,18 +245,19 @@ def scene3(t):
     ov = alpha_layer((W, H))
     d = ImageDraw.Draw(ov)
     num = int(96 * ease_io(clamp01((t - (SC3 + 0.35)) / 1.5)))
-    cx, cy = 1280, 455
+    cx, cy = 1280, 430
     fnum = F(FONT_B, 168)
     d.text((cx, cy - 100), '本次得分', font=F(FONT_R, 40), fill=(198, 218, 250, 240), anchor='mm')
     d.text((cx, cy), str(num), font=fnum, fill=C_TEAL + (255,), anchor='mm')
     nw = d.textlength(str(num), font=fnum)
     d.text((cx + nw / 2 + 34, cy + 26), '/ 100', font=F(FONT_R, 44), fill=(186, 206, 240, 230), anchor='lm')
-    ph = max(1, int(220 * ease_out((t - (SC3 + 1.0)) / 0.5)))
+    ph = max(1, int(200 * ease_out((t - (SC3 + 1.0)) / 0.5)))
     pw = max(1, int(ph * 0.52))
-    px, py = 1090, 800
+    px, py = 1090, 810
     d.rounded_rectangle([px, py, px + pw, py + ph], radius=int(pw * 0.14), fill=(28, 34, 58, 255), outline=(90, 120, 180, 255), width=3)
-    d.text((px + pw // 2, py + int(ph * 0.80)), '安卓版', font=F(FONT_R, 28), fill=(206, 224, 255, 240), anchor='mm')
-    d.text((1010, 706), 'Windows · Android 都能用', font=F(FONT_B, 44), fill=(255, 255, 255, 240), anchor='lm')
+    d.text((px + pw // 2, py + int(ph * 0.80)), '安卓', font=F(FONT_R, 26), fill=(206, 224, 255, 240), anchor='mm')
+    d.text((1010, 690), '电脑 · 手机 都能用', font=F(FONT_B, 56), fill=(255, 255, 255, 245), anchor='lm')
+    d.text((1010, 762), SLOGAN, font=F(FONT_B, 40), fill=C_YELLOW + (245,), anchor='lm')
     rng = np.random.default_rng(11)
     for _ in range(46):
         x = float(rng.uniform(900, 1780))
@@ -249,7 +267,7 @@ def scene3(t):
         c = tuple(int(v) for v in rng.choice([[255, 99, 110], [255, 196, 64], [60, 205, 180], [120, 160, 255], [255, 255, 255]], 1)[0])
         d.rectangle([x, y, x + w, y + h], fill=c + (int(rng.uniform(160, 235)),))
     img = over(img, ov)
-    ic = load_icon(max(8, int(pw * 0.5)))
+    ic = load_icon(int(pw * 0.5))
     img.paste(ic, (px + (pw - ic.width) // 2, py + int(ph * 0.16)), ic)
     return img
 
@@ -260,21 +278,13 @@ def scene4(t):
     img = draw_parts(img, t + 150)
     size = int(190 * (0.85 + 0.15 * k))
     ic = load_icon(size)
-    img.paste(ic, (W // 2 - size // 2, 330), ic)
+    img.paste(ic, (W // 2 - size // 2, 340), ic)
     a = clamp01((t - (SC4 + 0.15)) / 0.45)
     ov = alpha_layer((W, H))
     d = ImageDraw.Draw(ov)
-    d.text((W // 2, 600), '优题助手', font=F(FONT_B, 92), fill=(255, 255, 255, int(255 * a)), anchor='mm')
-    d.text((W // 2, 690), '优题网听说作业自动作答', font=F(FONT_R, 38), fill=(190, 214, 250, int(235 * a)), anchor='mm')
+    d.text((W // 2, 590), '优题助手', font=F(FONT_B, 92), fill=(255, 255, 255, int(255 * a)), anchor='mm')
+    d.text((W // 2, 686), SLOGAN, font=F(FONT_B, 44), fill=C_YELLOW + (int(255 * a),), anchor='mm')
     return over(img, ov)
-
-
-def soft_shadow(img, box, radius, blur=26, alpha=110, off=(0, 14)):
-    m = Image.new('L', img.size, 0)
-    ImageDraw.Draw(m).rounded_rectangle([box[0] + off[0], box[1] + off[1], box[2] + off[0], box[3] + off[1]], radius=radius, fill=alpha)
-    m = m.filter(ImageFilter.GaussianBlur(blur))
-    img.paste(Image.new('RGB', img.size, (0, 0, 0)), (0, 0), m)
-    return img
 
 
 def frame_at(t):
@@ -297,7 +307,7 @@ def blended(t):
     return frame_at(t)
 
 
-def synth_voice(text, wav_path, voice=None, rate=0):
+def synth_voice(text, wav_path, voice=None, rate=1):
     cmd = ['powershell', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command',
            "$ErrorActionPreference='Stop'; Add-Type -AssemblyName System.Speech; "
            "$s = New-Object System.Speech.Synthesis.SpeechSynthesizer; "
@@ -322,21 +332,20 @@ def read_wav(path):
 def synth_music(dur, sr=44100):
     n = int(dur * sr)
     t = np.arange(n) / sr
-    bpm = 112.0
+    bpm = 116.0
     beat = 60.0 / bpm
     seg = beat * 4
     chords = [(261.63, 329.63, 392.00), (220.00, 261.63, 329.63),
               (174.61, 220.00, 261.63), (196.00, 246.94, 293.66)]
     out = np.zeros(n)
-    bars = int(math.ceil(dur / seg))
-    for b in range(bars):
+    for b in range(int(math.ceil(dur / seg))):
         ch = chords[b % len(chords)]
         s0 = int(b * seg * sr)
         s1 = min(n, int((b + 1) * seg * sr))
         if s1 <= s0:
             continue
         tt = t[s0:s1] - t[s0]
-        env = np.clip(np.minimum(tt / 0.4, 1.0) * np.minimum((seg - tt) / 0.7, 1.0), 0, 1)
+        env = np.clip(np.minimum(tt / 0.35, 1.0) * np.minimum((seg - tt) / 0.6, 1.0), 0, 1)
         pad = np.zeros_like(tt)
         for f in ch:
             pad += np.sin(2 * np.pi * f * tt) * 0.34 + np.sin(2 * np.pi * f * 2 * tt) * 0.07
@@ -346,34 +355,55 @@ def synth_music(dur, sr=44100):
             if s0 + idx >= s1:
                 continue
             f = ch[k % 3] * (2 if k % 4 == 3 else 1)
-            ln = int(0.32 * sr)
+            ln = int(0.3 * sr)
             lt = np.arange(ln) / sr
-            a = np.exp(-lt * 9.5) * 0.15
-            s = (np.sin(2 * np.pi * f * lt) + 0.3 * np.sin(2 * np.pi * f * 2 * lt)) * a
+            s = (np.sin(2 * np.pi * f * lt) + 0.3 * np.sin(2 * np.pi * f * 2 * lt)) * np.exp(-lt * 9.5) * 0.15
             e = min(s1 - (s0 + idx), ln)
             out[s0 + idx:s0 + idx + e] += s[:e]
     out = np.convolve(out, np.ones(180) / 180.0, mode='same')
-    fi = int(0.5 * sr)
-    fo = int(1.4 * sr)
+    fi = int(0.4 * sr)
+    fo = int(1.3 * sr)
     out[:fi] *= np.linspace(0, 1, fi)
     out[-fo:] *= np.linspace(1, 0, fo)
     return out * 0.95
+
+
+def sfx_ding(sr=44100, dur=0.6):
+    n = int(dur * sr)
+    t = np.arange(n) / sr
+    env = np.exp(-t * 6.0)
+    return (np.sin(2 * np.pi * 1318.5 * t) * 0.6 + np.sin(2 * np.pi * 1976.0 * t) * 0.4) * env * 0.42
+
+
+def sfx_whoosh(sr=44100, dur=0.32):
+    n = int(dur * sr)
+    rng = np.random.default_rng(5)
+    noise = np.diff(rng.normal(0, 1, n), prepend=0)
+    env = np.sin(np.pi * np.linspace(0, 1, n)) ** 2
+    return noise * env * 0.10
+
+
+def sfx_click(sr=44100, dur=0.05):
+    n = int(dur * sr)
+    t = np.arange(n) / sr
+    return np.sin(2 * np.pi * 2100 * t) * np.exp(-t * 95) * 0.16
 
 
 def build_audio():
     OUT.mkdir(parents=True, exist_ok=True)
     tmp = OUT / '_vo'
     tmp.mkdir(exist_ok=True)
-    lines = [('整套英语听说作业，三分钟就做完了。', 'zh1.wav', 'Microsoft Huihui Desktop', 0.8, 1.0),
-              ('Windows 和安卓，手机电脑都能用。', 'zh2.wav', 'Microsoft Huihui Desktop', 9.7, 1.0),
-              ('I got ninety-six!', 'en1.wav', 'Microsoft Zira Desktop', 11.4, 0.95)]
+    lines = [('英语听说作业，从前两小时，到三分钟。', 'zh1.wav', 'Microsoft Huihui Desktop', 0.6, 1.0),
+              ('语音自动合成，作答一键提交，成绩立刻出来。', 'zh2.wav', 'Microsoft Huihui Desktop', 4.6, 1.0),
+              ('Wow! Ninety-six!', 'en1.wav', 'Microsoft Zira Desktop', 10.0, 0.95),
+              ('电脑手机都能用。用优题，考优劣。', 'zh3.wav', 'Microsoft Huihui Desktop', 11.9, 1.0)]
     for (txt, name, voice, start, vol) in lines:
         p = tmp / name
         if not p.exists():
-            synth_voice(txt, p, voice, 0)
+            synth_voice(txt, p, voice, 1)
     sr = 44100
     total = int(DUR * sr)
-    track = synth_music(DUR, sr) * 0.34
+    track = synth_music(DUR, sr) * 0.32
     for (txt, name, voice, start, vol) in lines:
         a, asr = read_wav(tmp / name)
         if asr != sr:
@@ -383,9 +413,21 @@ def build_audio():
         e = min(len(a), total - i)
         if e > 0:
             track[i:i + e] += a[:e] * vol
+    # 音效：转场风声、出分叮声、进度条滴答
+    for (at, snd) in [(SC2, sfx_whoosh(sr)), (SC3, sfx_whoosh(sr)), (SC4, sfx_whoosh(sr)),
+                      (10.35, sfx_ding(sr))]:
+        i = int(at * sr)
+        e = min(len(snd), total - i)
+        if e > 0:
+            track[i:i + e] += snd[:e]
+    for k in range(9):
+        i = int((5.0 + k * 0.33) * sr)
+        e = min(int(0.05 * sr), total - i)
+        if e > 0:
+            track[i:i + e] += sfx_click(sr)[:e]
     peak = float(np.max(np.abs(track))) or 1.0
-    if peak > 0.97:
-        track = track * (0.97 / peak)
+    if peak > 0.96:
+        track = track * (0.96 / peak)
     st = np.stack([track, track], axis=1)
     wav = OUT / '_mix.wav'
     with wave.open(str(wav), 'wb') as w:
@@ -406,8 +448,7 @@ def render_video(audio_wav, mp4_path):
     p = subprocess.Popen(cmd, stdin=subprocess.PIPE, stderr=subprocess.PIPE)
     try:
         for i in range(NFRAMES):
-            fr = blended(i / float(FPS))
-            p.stdin.write(fr.tobytes())
+            p.stdin.write(blended(i / float(FPS)).tobytes())
     finally:
         p.stdin.close()
     err = p.stderr.read().decode('utf-8', 'ignore')
@@ -419,7 +460,7 @@ def render_video(audio_wav, mp4_path):
 def main():
     OUT.mkdir(parents=True, exist_ok=True)
     if '--test' in sys.argv:
-        for (name, t) in [('s1', 2.2), ('s2', 8.2), ('s3', 12.4)]:
+        for (name, t) in [('s1', 2.6), ('s2', 8.4), ('s3', 12.6)]:
             blended(t).save(str(OUT / ('_test_%s.png' % name)))
             print('已出 _test_%s.png' % name)
         return
