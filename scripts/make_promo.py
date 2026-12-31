@@ -12,8 +12,10 @@
   结尾落在「用优题 · 考优劣」这个口号上。
 
 用法：
-  python scripts/make_promo.py            # 出片
-  python scripts/make_promo.py --test     # 只出 3 张关键帧，用来看排版
+  python scripts/make_promo.py                # 横版出片 1920x1080
+  python scripts/make_promo.py --test         # 只出 3 张关键帧，用来看排版
+  python scripts/make_promo.py --vertical     # 竖版出片 1080x1920（抖音/视频号）
+  python scripts/make_promo.py --cover        # 出封面图（横版 + 竖版 PNG）
 '''
 import math
 import subprocess
@@ -31,6 +33,7 @@ ICON = ROOT / 'android' / 'app' / 'src' / 'main' / 'res' / 'mipmap-xxxhdpi' / 'i
 
 W, H, FPS, DUR = 1920, 1080, 30, 15.0
 NFRAMES = int(FPS * DUR)
+VERT = False
 FONT_B = 'C:/Windows/Fonts/msyhbd.ttc'
 FONT_R = 'C:/Windows/Fonts/msyh.ttc'
 
@@ -106,19 +109,49 @@ def particles(seed, n=46):
              float(rng.uniform(8, 34)), int(rng.uniform(40, 150))) for _ in range(n)]
 
 
-PARTS = particles(7)
+_PARTS = {}
+
+
+def get_parts():
+    key = (W, H)
+    if key not in _PARTS:
+        _PARTS[key] = particles(7)
+    return _PARTS[key]
 
 
 def draw_parts(img, t):
     ov = alpha_layer(img.size)
     d = ImageDraw.Draw(ov)
-    for (x, y, r, sp, a) in PARTS:
+    for (x, y, r, sp, a) in get_parts():
         yy = (y - t * sp) % (H + 120) - 60
         d.ellipse([x - r, yy - r, x + r, yy + r], fill=(170, 225, 255, a))
     return over(img, ov)
 
 
+def draw_parts_size(img, t, w, h):
+    # 封面图用：尺寸不跟全局走，自己撒粒子
+    ov = alpha_layer(img.size)
+    d = ImageDraw.Draw(ov)
+    rng = np.random.default_rng(7)
+    for _ in range(46):
+        x = float(rng.uniform(0, w))
+        y = float(rng.uniform(0, h))
+        r = float(rng.uniform(2, 6))
+        sp = float(rng.uniform(8, 34))
+        a = int(rng.uniform(40, 150))
+        yy = (y - t * sp) % (h + 120) - 60
+        d.ellipse([x - r, yy - r, x + r, yy + r], fill=(170, 225, 255, a))
+    return over(img, ov)
+
+
+_UI_BASE = None
+_UI_SIZED = {}
+
+
 def load_ui():
+    global _UI_BASE
+    if _UI_BASE is not None:
+        return _UI_BASE
     im = Image.open(UI / 'first-03-homework.png').convert('RGB')
     # 真实数据不出镜：右上角姓名、作业卡里的作业号/截止时间都处理掉
     im.paste(im.crop((955, 4, 1045, 56)).filter(ImageFilter.GaussianBlur(9)), (955, 4))
@@ -126,7 +159,23 @@ def load_ui():
     im.paste(im.crop((x0, y0, x1, y1)).filter(ImageFilter.GaussianBlur(6)), (x0, y0))
     wash = Image.new('RGB', (x1 - x0, y1 - y0), (240, 244, 250))
     im.paste(wash, (x0, y0), Image.new('L', (x1 - x0, y1 - y0), 120))
+    _UI_BASE = im
     return im
+
+
+def ui_scaled(uw):
+    # 同一张界面截图反复缩放会拖慢渲染，缓存起来
+    if uw not in _UI_SIZED:
+        ui = load_ui()
+        uh = max(1, int(ui.height * uw / ui.width))
+        _UI_SIZED[uw] = (ui.resize((uw, uh), Image.LANCZOS), uw, uh)
+    return _UI_SIZED[uw]
+
+
+def ui_fit_width(max_w, max_h):
+    ui = load_ui()
+    uw = min(max_w, int(max_h * ui.width / ui.height))
+    return ui_scaled(uw)
 
 
 def load_icon(px):
@@ -184,10 +233,8 @@ def scene2(t):
     cd.rounded_rectangle([0, 0, fw - 1, fh - 1], radius=24, outline=(206, 216, 228), width=3)
     for i, c in enumerate([(240, 106, 106), (245, 191, 79), (98, 204, 118)]):
         cd.ellipse([26 + i * 30, 26, 46 + i * 30, 46], fill=c)
-    ui = load_ui()
-    uw = fw - 56
-    uh = int(ui.height * uw / ui.width)
-    chrome.paste(ui.resize((uw, uh), Image.LANCZOS), (28, 70))
+    ui_img, uw, uh = ui_scaled(fw - 56)
+    chrome.paste(ui_img, (28, 70))
     img.paste(chrome, (fx, fy))
     pb = ease_io(clamp01((t - (SC2 + 0.9)) / 3.4))
     bx, by, bw = fx + 90, fy + fh + 56, 560
@@ -237,11 +284,21 @@ def scene3(t):
     cd.rounded_rectangle([0, 0, fw - 1, fh - 1], radius=22, outline=(206, 216, 228), width=3)
     for i, c in enumerate([(240, 106, 106), (245, 191, 79), (98, 204, 118)]):
         cd.ellipse([24 + i * 28, 24, 42 + i * 28, 42], fill=c)
-    ui = load_ui()
-    uw = min(fw - 48, int((fh - 100) * ui.width / ui.height))
-    uh = int(ui.height * uw / ui.width)
-    chrome.paste(ui.resize((uw, uh), Image.LANCZOS), ((fw - uw) // 2, 64))
+    ui_img, uw, uh = ui_fit_width(fw - 48, fh - 100)
+    chrome.paste(ui_img, ((fw - uw) // 2, 64))
     img.paste(chrome, (fx, fy))
+    # 彩纸先单独铺一层，别压住后面的字
+    ovc = alpha_layer((W, H))
+    dc = ImageDraw.Draw(ovc)
+    rng = np.random.default_rng(11)
+    for _ in range(46):
+        x = float(rng.uniform(900, 1780))
+        y = (float(rng.uniform(0, H)) - (t - SC3) * float(rng.uniform(120, 330))) % (H + 120) - 60
+        w = float(rng.uniform(6, 13))
+        h = float(rng.uniform(12, 26))
+        c = tuple(int(v) for v in rng.choice([[255, 99, 110], [255, 196, 64], [60, 205, 180], [120, 160, 255], [255, 255, 255]], 1)[0])
+        dc.rectangle([x, y, x + w, y + h], fill=c + (int(rng.uniform(160, 235)),))
+    img = over(img, ovc)
     ov = alpha_layer((W, H))
     d = ImageDraw.Draw(ov)
     num = int(96 * ease_io(clamp01((t - (SC3 + 0.35)) / 1.5)))
@@ -258,14 +315,6 @@ def scene3(t):
     d.text((px + pw // 2, py + int(ph * 0.80)), '安卓', font=F(FONT_R, 26), fill=(206, 224, 255, 240), anchor='mm')
     d.text((1010, 690), '电脑 · 手机 都能用', font=F(FONT_B, 56), fill=(255, 255, 255, 245), anchor='lm')
     d.text((1010, 762), SLOGAN, font=F(FONT_B, 40), fill=C_YELLOW + (245,), anchor='lm')
-    rng = np.random.default_rng(11)
-    for _ in range(46):
-        x = float(rng.uniform(900, 1780))
-        y = (float(rng.uniform(0, H)) - (t - SC3) * float(rng.uniform(120, 330))) % (H + 120) - 60
-        w = float(rng.uniform(6, 13))
-        h = float(rng.uniform(12, 26))
-        c = tuple(int(v) for v in rng.choice([[255, 99, 110], [255, 196, 64], [60, 205, 180], [120, 160, 255], [255, 255, 255]], 1)[0])
-        d.rectangle([x, y, x + w, y + h], fill=c + (int(rng.uniform(160, 235)),))
     img = over(img, ov)
     ic = load_icon(int(pw * 0.5))
     img.paste(ic, (px + (pw - ic.width) // 2, py + int(ph * 0.16)), ic)
@@ -283,11 +332,150 @@ def scene4(t):
     ov = alpha_layer((W, H))
     d = ImageDraw.Draw(ov)
     d.text((W // 2, 590), '优题助手', font=F(FONT_B, 92), fill=(255, 255, 255, int(255 * a)), anchor='mm')
-    d.text((W // 2, 686), SLOGAN, font=F(FONT_B, 44), fill=C_YELLOW + (int(255 * a),), anchor='mm')
+    d.text((W // 2, 686), SLOGAN, font=F(FONT_B, 44), fill=C_YELLOW + (int(255 * a)), anchor='mm')
+    return over(img, ov)
+
+
+def v_scene1(t):
+    # 竖屏开场：同样的对比，竖着排
+    img = grad_bg(W, H, C_BG_TOP, C_BG_BOT, glow=(W // 2, 620, 430, 120))
+    img = draw_parts(img, t)
+    k = ease_out(t / 0.75)
+    size = int(200 * (0.80 + 0.20 * k))
+    ic = load_icon(size)
+    cy = 640 - (1 - k) * 40 + math.sin(t * 1.5) * 6
+    img.paste(ic, (W // 2 - size // 2, int(cy - size // 2)), ic)
+    ov = alpha_layer((W, H))
+    d = ImageDraw.Draw(ov)
+    a = clamp01((t - 0.3) / 0.5)
+    d.text((W // 2, 840), '英语听说作业', font=F(FONT_B, 92), fill=(255, 255, 255, int(255 * a)), anchor='mm')
+    a2 = int(255 * clamp01((t - 0.85) / 0.5))
+    if a2 > 0:
+        d.text((W // 2, 1000), '从前 2 小时', font=F(FONT_B, 58), fill=(146, 164, 202, a2), anchor='mm')
+        d.text((W // 2, 1092), '↓', font=F(FONT_B, 58), fill=C_TEAL + (a2,), anchor='mm')
+    new_a = int(255 * clamp01((t - 1.5) / 0.5))
+    if new_a > 0:
+        pop = 1.0 + 0.14 * (1 - ease_out(new_a / 255.0))
+        d.text((W // 2, 1200), '现在 3 分钟', font=F(FONT_B, int(84 * pop)), fill=C_YELLOW + (new_a,), anchor='mm')
+    s_a = int(230 * clamp01((t - 2.6) / 0.6))
+    d.text((W // 2, 1390), '优题助手 · ' + SLOGAN, font=F(FONT_R, 36), fill=(180, 202, 238, s_a), anchor='mm')
+    return over(img, ov)
+
+
+def v_scene2(t):
+    # 竖屏：标题在上，界面在中，功能条在下
+    k = ease_out((t - SC2) / 0.6)
+    img = grad_bg(W, H, C_BG_TOP, C_BG_BOT, glow=(W // 2, 980, 470, 95))
+    img = draw_parts(img, t + 40)
+    fw = 1000
+    fx = (W - fw) // 2
+    ui_img, uw, uh = ui_scaled(fw - 56)
+    fh = 70 + uh + 28
+    fy = int(lerp(H - fh - 40, 400, k))
+    box = [fx, fy, fx + fw, fy + fh]
+    img = soft_shadow(img, box, 26, blur=34, alpha=120)
+    chrome = Image.new('RGB', (fw, fh), (238, 243, 248))
+    cd = ImageDraw.Draw(chrome)
+    cd.rounded_rectangle([0, 0, fw - 1, fh - 1], radius=24, outline=(206, 216, 228), width=3)
+    for i, c in enumerate([(240, 106, 106), (245, 191, 79), (98, 204, 118)]):
+        cd.ellipse([26 + i * 30, 26, 46 + i * 30, 46], fill=c)
+    chrome.paste(ui_img, (28, 70))
+    img.paste(chrome, (fx, fy))
+    pb = ease_io(clamp01((t - (SC2 + 0.9)) / 3.4))
+    bx, by, bw = 70, fy + fh + 130, W - 140
+    ov = alpha_layer((W, H))
+    d = ImageDraw.Draw(ov)
+    d.text((bx, by - 40), '正在自动作答 %d%%' % int(pb * 100), font=F(FONT_R, 32), fill=(228, 240, 255, 235), anchor='lm')
+    d.rounded_rectangle([bx, by, bx + bw, by + 14], radius=7, fill=(255, 255, 255, 55))
+    d.rounded_rectangle([bx, by, bx + int(bw * pb), by + 14], radius=7, fill=C_TEAL + (235,))
+    if t > SC2 + 3.0:
+        bk = ease_out((t - (SC2 + 3.0)) / 0.45)
+        fb2 = F(FONT_B, 36)
+        tw = d.textlength('口语 28/30', font=fb2)
+        bw2 = int(tw + 76)
+        bx2, by2 = fx + fw - 40 - bw2, fy + fh - 132
+        d.rounded_rectangle([bx2, by2, bx2 + bw2, by2 + 84], radius=42, fill=C_GREEN + (int(238 * bk),))
+        d.text((bx2 + bw2 // 2, by2 + 42), '口语 28/30', font=fb2, fill=(255, 255, 255, int(255 * bk)), anchor='mm')
+    img = over(img, ov)
+    ov2 = alpha_layer((W, H))
+    d2 = ImageDraw.Draw(ov2)
+    a = clamp01((t - (SC2 + 0.45)) / 0.55)
+    d2.text((W // 2, 190), '语音自动合成', font=F(FONT_B, 76), fill=(255, 255, 255, int(255 * a)), anchor='mm')
+    d2.text((W // 2, 300), '一键提交作答', font=F(FONT_B, 76), fill=C_YELLOW + (int(255 * a),), anchor='mm')
+    items = ['不用反复录音', '不用手动提交', '成绩当场出来']
+    fi = F(FONT_R, 44)
+    for i, it in enumerate(items):
+        ia = clamp01((t - (SC2 + 1.0 + i * 0.42)) / 0.4)
+        y = 1380 + i * 92
+        tw = d2.textlength(it, font=fi)
+        gx = (W - (34 + 14 + tw)) / 2
+        d2.ellipse([gx, y - 17, gx + 34, y + 17], fill=C_TEAL + (int(235 * ia),))
+        d2.text((gx + 48, y), it, font=fi, fill=(226, 238, 255, int(240 * ia)), anchor='lm')
+        d2.line([gx + 7, y, gx + 15, y + 10], fill=(255, 255, 255, int(240 * ia)), width=4)
+        d2.line([gx + 15, y + 10, gx + 27, y - 9], fill=(255, 255, 255, int(240 * ia)), width=4)
+    return over(img, ov2)
+
+
+def v_scene3(t):
+    # 竖屏：分数在上，手机在下
+    k = ease_out((t - SC3) / 0.5)
+    img = grad_bg(W, H, C_BG_TOP, C_BG_BOT, glow=(W // 2, 700, 470, 110))
+    img = draw_parts(img, t + 90)
+    # 彩纸先单独铺一层，别压住后面的字
+    ovc = alpha_layer((W, H))
+    dc = ImageDraw.Draw(ovc)
+    rng = np.random.default_rng(11)
+    for _ in range(60):
+        x = float(rng.uniform(20, W - 20))
+        y = (float(rng.uniform(0, H)) - (t - SC3) * float(rng.uniform(120, 330))) % (H + 120) - 60
+        w = float(rng.uniform(6, 13))
+        h = float(rng.uniform(12, 26))
+        c = tuple(int(v) for v in rng.choice([[255, 99, 110], [255, 196, 64], [60, 205, 180], [120, 160, 255], [255, 255, 255]], 1)[0])
+        dc.rectangle([x, y, x + w, y + h], fill=c + (int(rng.uniform(160, 235)),))
+    img = over(img, ovc)
+    ov = alpha_layer((W, H))
+    d = ImageDraw.Draw(ov)
+    num = int(96 * ease_io(clamp01((t - (SC3 + 0.35)) / 1.5)))
+    fnum = F(FONT_B, 190)
+    d.text((W // 2, 250), '本次得分', font=F(FONT_R, 46), fill=(198, 218, 250, 240), anchor='mm')
+    d.text((W // 2 - 70, 410), str(num), font=fnum, fill=C_TEAL + (255,), anchor='mm')
+    d.text((W // 2 + 140, 440), '/ 100', font=F(FONT_R, 50), fill=(186, 206, 240, 230), anchor='lm')
+    pw, ph = 260, 460
+    px, py = (W - pw) // 2, 560
+    d.rounded_rectangle([px, py, px + pw, py + ph], radius=36, fill=(28, 34, 58, 255), outline=(90, 120, 180, 255), width=3)
+    d.text((px + pw // 2, py + int(ph * 0.80)), '安卓', font=F(FONT_R, 30), fill=(206, 224, 255, 240), anchor='mm')
+    d.text((W // 2, 1160), '电脑 · 手机 都能用', font=F(FONT_B, 58), fill=(255, 255, 255, 245), anchor='mm')
+    d.text((W // 2, 1262), SLOGAN, font=F(FONT_B, 46), fill=C_YELLOW + (245,), anchor='mm')
+    img = over(img, ov)
+    ic = load_icon(int(pw * 0.5))
+    img.paste(ic, (px + (pw - ic.width) // 2, py + int(ph * 0.16)), ic)
+    return img
+
+
+def v_scene4(t):
+    k = ease_out((t - SC4) / 0.5)
+    img = grad_bg(W, H, C_BG_TOP, C_BG_BOT, glow=(W // 2, 820, 430, 115))
+    img = draw_parts(img, t + 150)
+    size = int(200 * (0.85 + 0.15 * k))
+    ic = load_icon(size)
+    img.paste(ic, (W // 2 - size // 2, 760), ic)
+    a = clamp01((t - (SC4 + 0.15)) / 0.45)
+    ov = alpha_layer((W, H))
+    d = ImageDraw.Draw(ov)
+    d.text((W // 2, 1050), '优题助手', font=F(FONT_B, 100), fill=(255, 255, 255, int(255 * a)), anchor='mm')
+    d.text((W // 2, 1170), SLOGAN, font=F(FONT_B, 50), fill=C_YELLOW + (int(255 * a)), anchor='mm')
     return over(img, ov)
 
 
 def frame_at(t):
+    if VERT:
+        if t < SC2:
+            return v_scene1(t)
+        if t < SC3:
+            return v_scene2(t)
+        if t < SC4:
+            return v_scene3(t)
+        return v_scene4(t)
     if t < SC2:
         return scene1(t)
     if t < SC3:
@@ -457,15 +645,78 @@ def render_video(audio_wav, mp4_path):
         raise RuntimeError('ffmpeg 失败：' + err[-2000:])
 
 
+def make_cover():
+    # 封面图：发朋友圈/视频号时当封面用，右边直接摆真实界面
+    ow, oh = 1280, 720
+    img = grad_bg(ow, oh, C_BG_TOP, C_BG_BOT, glow=(ow // 2, oh // 2, 400, 105))
+    img = draw_parts_size(img, 0.0, ow, oh)
+    ui_img, uw, uh = ui_fit_width(470, 430)
+    cw, ch = uw + 48, uh + 78
+    cx0, cy0 = 745, (oh - ch) // 2
+    img = soft_shadow(img, [cx0, cy0, cx0 + cw, cy0 + ch], 20, blur=28, alpha=120)
+    card = Image.new('RGB', (cw, ch), (238, 243, 248))
+    cd = ImageDraw.Draw(card)
+    cd.rounded_rectangle([0, 0, cw - 1, ch - 1], radius=20, outline=(206, 216, 228), width=3)
+    for i, c in enumerate([(240, 106, 106), (245, 191, 79), (98, 204, 118)]):
+        cd.ellipse([20 + i * 26, 20, 38 + i * 26, 38], fill=c)
+    card.paste(ui_img, (24, 56))
+    img.paste(card, (cx0, cy0))
+    ic = load_icon(130)
+    img.paste(ic, (92, 150), ic)
+    ov = alpha_layer((ow, oh))
+    d = ImageDraw.Draw(ov)
+    d.text((250, 190), '英语听说作业', font=F(FONT_B, 72), fill=(255, 255, 255, 255), anchor='lm')
+    d.text((250, 296), '从前 2 小时  →  现在 3 分钟', font=F(FONT_B, 42), fill=C_YELLOW + (255,), anchor='lm')
+    d.text((250, 392), '语音自动合成 · 一键提交 · 成绩当场出来', font=F(FONT_R, 26), fill=(206, 224, 255, 240), anchor='lm')
+    d.text((250, 486), '优题助手 · ' + SLOGAN, font=F(FONT_B, 38), fill=C_TEAL + (245,), anchor='lm')
+    over(img, ov).save(str(OUT / '优题助手-封面-横版.png'))
+    ow, oh = 1080, 1920
+    img = grad_bg(ow, oh, C_BG_TOP, C_BG_BOT, glow=(ow // 2, 640, 440, 115))
+    img = draw_parts_size(img, 0.0, ow, oh)
+    ic = load_icon(170)
+    img.paste(ic, (ow // 2 - 85, 400), ic)
+    ov = alpha_layer((ow, oh))
+    d = ImageDraw.Draw(ov)
+    d.text((ow // 2, 630), '英语听说作业', font=F(FONT_B, 88), fill=(255, 255, 255, 255), anchor='mm')
+    d.text((ow // 2, 780), '从前 2 小时  →  现在 3 分钟', font=F(FONT_B, 48), fill=C_YELLOW + (255,), anchor='mm')
+    over(img, ov)
+    ui_img, uw, uh = ui_fit_width(880, 640)
+    cw, ch = uw + 48, uh + 78
+    cx0, cy0 = (ow - cw) // 2, 880
+    img = soft_shadow(img, [cx0, cy0, cx0 + cw, cy0 + ch], 22, blur=30, alpha=120)
+    card = Image.new('RGB', (cw, ch), (238, 243, 248))
+    cd = ImageDraw.Draw(card)
+    cd.rounded_rectangle([0, 0, cw - 1, ch - 1], radius=22, outline=(206, 216, 228), width=3)
+    for i, c in enumerate([(240, 106, 106), (245, 191, 79), (98, 204, 118)]):
+        cd.ellipse([22 + i * 28, 22, 42 + i * 28, 42], fill=c)
+    card.paste(ui_img, (24, 56))
+    img.paste(card, (cx0, cy0))
+    ov = alpha_layer((ow, oh))
+    d = ImageDraw.Draw(ov)
+    d.text((ow // 2, 1650), '语音自动合成 · 一键提交 · 成绩当场出来', font=F(FONT_R, 34), fill=(206, 224, 255, 240), anchor='mm')
+    d.text((ow // 2, 1750), '优题助手 · ' + SLOGAN, font=F(FONT_B, 44), fill=C_TEAL + (245,), anchor='mm')
+    over(img, ov).save(str(OUT / '优题助手-封面-竖版.png'))
+    print('封面图已出')
+
+
 def main():
+    global W, H, VERT
     OUT.mkdir(parents=True, exist_ok=True)
-    if '--test' in sys.argv:
+    args = sys.argv[1:]
+    if '--vertical' in args:
+        VERT = True
+        W, H = 1080, 1920
+    if '--cover' in args:
+        make_cover()
+        return
+    if '--test' in args:
         for (name, t) in [('s1', 2.6), ('s2', 8.4), ('s3', 12.6)]:
-            blended(t).save(str(OUT / ('_test_%s.png' % name)))
-            print('已出 _test_%s.png' % name)
+            tag = 'v' if VERT else ''
+            blended(t).save(str(OUT / ('_test_%s%s.png' % (tag, name))))
+            print('已出 _test_%s%s.png' % (tag, name))
         return
     wav = build_audio()
-    mp4 = OUT / '优题助手-宣传片.mp4'
+    mp4 = OUT / ('优题助手-宣传片-竖屏.mp4' if VERT else '优题助手-宣传片.mp4')
     render_video(wav, mp4)
     print('成片：%s（%d 字节）' % (mp4, mp4.stat().st_size))
 
