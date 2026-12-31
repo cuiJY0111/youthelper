@@ -32,6 +32,7 @@
 - 仓库根目录下的 `youthelper/`、`*.py`、`启动网页版.*`、`deploy/` 是 **1.0 旧版（Python）**，留着作参考，不再维护
 - `项目记忆.md`：这个项目的开发档案，改了什么、踩过什么坑都在里面
 - `assets.b64/`：图标、启动图、gradle wrapper 等二进制资源（base64），克隆后执行 `node scripts/restore-binary-assets.mjs` 还原
+- `scripts/make_promo.py`：宣传片渲染脚本（Pillow 逐帧排版 → ffmpeg 合成），改文案/画面后重跑即可出新片
 
 ---
 
