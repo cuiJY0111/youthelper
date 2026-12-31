@@ -19,6 +19,10 @@
 
 > 安装包本体不放进仓库（exe 116MB，超过 GitHub 单文件 100MB 上限），单独发。
 > 仓库地址：https://github.com/cuiJY0111/youthelper
+>
+> 安卓安装包例外，已经放在仓库里：`assets.b64/release__优题助手-1.9.0.apk.part*.b64`（base64 分段）。
+> 克隆后执行 `node scripts/restore-binary-assets.mjs` 会自动合并还原成 `release/优题助手-1.9.0.apk`；
+> 只想拿安装包的话，下载全部分段拼起来再做一次 base64 解码即可。
 
 ---
 
