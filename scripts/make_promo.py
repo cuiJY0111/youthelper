@@ -332,7 +332,7 @@ def scene4(t):
     ov = alpha_layer((W, H))
     d = ImageDraw.Draw(ov)
     d.text((W // 2, 590), '优题助手', font=F(FONT_B, 92), fill=(255, 255, 255, int(255 * a)), anchor='mm')
-    d.text((W // 2, 686), SLOGAN, font=F(FONT_B, 44), fill=C_YELLOW + (int(255 * a)), anchor='mm')
+    d.text((W // 2, 686), SLOGAN, font=F(FONT_B, 44), fill=C_YELLOW + (int(255 * a),), anchor='mm')
     return over(img, ov)
 
 
@@ -463,7 +463,7 @@ def v_scene4(t):
     ov = alpha_layer((W, H))
     d = ImageDraw.Draw(ov)
     d.text((W // 2, 1050), '优题助手', font=F(FONT_B, 100), fill=(255, 255, 255, int(255 * a)), anchor='mm')
-    d.text((W // 2, 1170), SLOGAN, font=F(FONT_B, 50), fill=C_YELLOW + (int(255 * a)), anchor='mm')
+    d.text((W // 2, 1170), SLOGAN, font=F(FONT_B, 50), fill=C_YELLOW + (int(255 * a),), anchor='mm')
     return over(img, ov)
 
 
@@ -710,7 +710,7 @@ def main():
         make_cover()
         return
     if '--test' in args:
-        for (name, t) in [('s1', 2.6), ('s2', 8.4), ('s3', 12.6)]:
+        for (name, t) in [('s1', 2.6), ('s2', 8.4), ('s3', 12.6), ('s4', 14.6)]:
             tag = 'v' if VERT else ''
             blended(t).save(str(OUT / ('_test_%s%s.png' % (tag, name))))
             print('已出 _test_%s%s.png' % (tag, name))
