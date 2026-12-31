@@ -1,9 +1,27 @@
-__pycache__/
-*.pyc
-out/
-
-# 打包用的内置资源（语音模型很大，不进版本库；用 prep_bundle.py 生成）
-_bundle/
-build/
+# 依赖与构建产物
+node_modules/
 dist/
-*.spec
+.tmp/
+release*/
+*.log
+
+# 安卓工程
+android/build/
+android/app/build/
+android/.gradle/
+android/local.properties
+android/app/src/main/assets/public/
+android/app/src/main/assets/capacitor.config.json
+android/app/src/main/assets/capacitor.plugins.json
+
+# 签名密钥与口令（绝不能进仓库）
+android/keystore.properties
+android/keystore/
+*.jks
+*.keystore
+
+# 本地调试资料（含登录态，不进仓库）
+research/ui/
+research/*-prof*/
+
+.DS_Store
