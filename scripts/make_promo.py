@@ -34,7 +34,7 @@ UI = ROOT / 'research' / 'ui'
 ICON = ROOT / 'android' / 'app' / 'src' / 'main' / 'res' / 'mipmap-xxxhdpi' / 'ic_launcher.png'
 VDIR = ROOT / '.cache' / 'promo_voice'
 
-W, H, FPS, DUR = 1920, 1080, 30, 40.0
+W, H, FPS, DUR = 1920, 1080, 30, 47.5
 VERT = False
 NFRAMES = int(FPS * DUR)
 FONT_B = 'C:/Windows/Fonts/msyhbd.ttc'
@@ -51,7 +51,7 @@ C_GREEN = (34, 197, 94)
 SLOGAN = '用优题 · 考优劣'
 
 # 七幕：钩子 / 痛点 / 转折 / 演示 / 得分 / 双端 / 收尾
-S = [0.0, 4.6, 10.4, 16.0, 24.5, 30.0, 34.0, 40.0]
+S = [0.0, 4.6, 10.4, 16.0, 24.5, 30.0, 34.0, 39.5, 47.5]
 
 # 旁白：(开始秒, 台词, 音色, 语速, 音调, 音量, 中文字幕, 英文字幕)
 # 时间点按每句实际语音长度排过，前后不叠话。
@@ -71,6 +71,10 @@ LINES = [
      '电脑能用，手机也能用。', 'Works on PC and phone.'),
     (34.40, '用优题，考优劣。', 'zh-CN-YunyangNeural', '-10%', '+0Hz', '+0%',
      '用优题，考优劣。', 'Your homework, handled.'),
+    (39.70, '下载地址在简介里，GitHub 和 Gitee 都有。', 'zh-CN-XiaoyiNeural', '+4%', '+0Hz', '+0%',
+     '下载地址在简介里，GitHub 和 Gitee 都有。', 'Download link in the description.'),
+    (44.20, '仅供个人学习，请遵守学校规定。', 'zh-CN-YunyangNeural', '-6%', '+0Hz', '+0%',
+     '仅供个人学习，请遵守学校规定。', 'For personal study only. Follow your school rules.'),
 ]
 
 
@@ -541,11 +545,45 @@ def sc7(t, g):
     return cam(img, 1.0 + 0.03 * ease_io(t / 6.0))
 
 
+def sc8(t, g):
+    # 收尾：下载地址 + 使用声明
+    img = grad_bg(W, H, (14, 18, 44), (6, 12, 30), glow=(int(W * 0.5), int(H * 0.22), int(420 * U()), 95))
+    img = draw_parts(img, g + 200)
+    ov = alpha_layer((W, H))
+    d = ImageDraw.Draw(ov)
+    size = int(120 * U())
+    ic = load_icon(size)
+    img.paste(ic, (W // 2 - size // 2, int(H * (0.05 if not VERT else 0.07))), ic)
+    a = int(255 * clamp01((t - 0.1) / 0.45))
+    txt(d, (W // 2, int(H * (0.19 if not VERT else 0.21))), '下载优题助手', int(58 * U()), (255, 255, 255), alpha=a)
+    rows = [('GitHub', 'github.com/cuiJY0111/youthelper'), ('Gitee 镜像', '搜索仓库名 youthelper')]
+    cw = int(W * (0.62 if not VERT else 0.88))
+    ch = int(74 * U())
+    x0 = (W - cw) // 2
+    y0 = int(H * 0.30)
+    for i, (k, v) in enumerate(rows):
+        y = y0 + i * int(ch * 1.45)
+        d.rounded_rectangle([x0, y, x0 + cw, y + ch], radius=int(14 * U()), fill=(255, 255, 255, 26),
+                            outline=(120, 160, 220, 90), width=2)
+        txt(d, (x0 + int(26 * U()), y + ch // 2), k, int(28 * U()), C_TEAL, anchor='lm', alpha=a)
+        txt(d, (x0 + int(185 * U()), y + ch // 2), v, int(30 * U()), (236, 246, 255), anchor='lm', alpha=a, bold=False)
+    ly = y0 + int(ch * 1.45) * 2 + int(54 * U())
+    d.line([x0 + cw // 6, ly, x0 + cw - cw // 6, ly], fill=(120, 160, 220, 120), width=2)
+    legal = ['本工具仅供个人学习参考使用，请遵守学校规定与相关法律法规',
+             '不保证任何成绩，最终成绩以优题网为准；如与学校规定冲突，以学校规定为准']
+    for i, s in enumerate(legal):
+        txt(d, (W // 2, ly + int(46 * U()) + i * int(42 * U())), s, int(24 * U()),
+            (178, 200, 234), anchor='mm', alpha=int(215 * a), bold=False)
+    caption(d, g)
+    img = over(img, ov)
+    return cam(img, 1.0 + 0.02 * ease_io(t / 8.0))
+
+
 def scene_at(g):
     for i in range(len(S) - 1):
         if S[i] <= g < S[i + 1]:
-            return [sc1, sc2, sc3, sc4, sc5, sc6, sc7][i](g - S[i], g)
-    return sc7(g - S[-2], g)
+            return [sc1, sc2, sc3, sc4, sc5, sc6, sc7, sc8][i](g - S[i], g)
+    return sc8(g - S[-2], g)
 
 
 def blended(g):
@@ -882,6 +920,7 @@ def make_cover():
     txt(d, (250, 296), '从前 2 小时  →  现在 3 分钟', 42, C_YELLOW, anchor='lm')
     txt(d, (250, 392), '语音自动合成 · 一键提交 · 成绩当场出来', 26, (206, 224, 255), anchor='lm', bold=False)
     txt(d, (250, 486), '优题助手 · ' + SLOGAN, 38, C_TEAL, anchor='lm')
+    txt(d, (92, 648), '下载地址：github.com/cuiJY0111/youthelper', 26, (170, 196, 234), anchor='lm', bold=False)
     over(img, ov).save(str(OUT / '优题助手-封面-横版.png'))
     ow, oh = 1080, 1920
     img = grad_bg(ow, oh, C_BG_TOP, C_BG_BOT, glow=(ow // 2, 640, 440, 115))
@@ -901,6 +940,7 @@ def make_cover():
     d = ImageDraw.Draw(ov)
     txt(d, (ow // 2, 1650), '语音自动合成 · 一键提交 · 成绩当场出来', 34, (206, 224, 255), bold=False)
     txt(d, (ow // 2, 1750), '优题助手 · ' + SLOGAN, 44, C_TEAL)
+    txt(d, (ow // 2, 1830), '下载地址：github.com/cuiJY0111/youthelper', 30, (170, 196, 234), bold=False)
     over(img, ov).save(str(OUT / '优题助手-封面-竖版.png'))
     print('封面图已出')
 
@@ -918,7 +958,7 @@ def main():
     if '--test' in args:
         tag = 'v' if VERT else 'h'
         for (name, t) in [('s1', 2.0), ('s2', 7.0), ('s3', 12.0), ('s4', 20.0),
-                          ('s5', 27.0), ('s6', 32.0), ('s7', 37.0)]:
+                          ('s5', 27.0), ('s6', 32.0), ('s7', 37.0), ('s8', 43.0)]:
             blended(t).save(str(OUT / ('_t_%s_%s.png' % (tag, name))))
             print('已出 _t_%s_%s.png' % (tag, name))
         return
