@@ -33,7 +33,8 @@
 - `项目记忆.md`：这个项目的开发档案，改了什么、踩过什么坑都在里面
 - `assets.b64/`：图标、启动图、gradle wrapper 等二进制资源（base64），克隆后执行 `node scripts/restore-binary-assets.mjs` 还原
 - `scripts/make_promo.py`：宣传片渲染脚本（Pillow 逐帧排版 → ffmpeg 合成），改文案/画面后重跑即可出新片
-  - `python scripts/make_promo.py` 出横版 16:9；`--vertical` 出竖版 9:16；`--cover` 出封面图；`--test` 只出关键帧用来核对排版
+  - `python scripts/make_promo.py` 出横版 16:9；`--vertical` 出竖版 9:16；`--cover` 出封面图；`--audio` 只出音轨；`--test` 只出关键帧用来核对排版
+  - 片子 40 秒、七幕，edge-tts 神经网络配音 + numpy 合成音乐，整条按 -16 LUFS 响度归一
 
 ---
 
