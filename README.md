@@ -7,6 +7,13 @@
 
 界面还是原来那份（`webui/`），只换了数据传输方式，所以两边看起来一模一样。
 
+**两个下载源**（内容完全一致，GitHub 打不开就换 Gitee）：
+
+| 下载源 | 地址 |
+|---|---|
+| GitHub 主仓库 | https://github.com/cuiJY0111/youthelper |
+| Gitee 镜像 | https://gitee.com/cuijyworkspace/youthelper |
+
 ---
 
 ## 下载
@@ -16,6 +23,18 @@
 | Windows 10/11 | `优题助手-Setup-1.9.0.exe` | 116MB；安装时若弹「Windows 已保护我们的电脑」，点「更多信息 → 仍要运行」 |
 | Android 8.0+ | `优题助手-1.9.0.apk` | 1.2MB；允许「安装未知来源」即可；新版本可直接覆盖旧版本 |
 | 两个平台 | `优题助手-1.9.0-分发包.zip` | 微信 / QQ 直接发 exe、apk 会被拦，发这个 zip |
+
+### 直接下载（v1.9.0）
+
+| 文件 | 大小 | 链接 |
+|---|---|---|
+| 安卓安装包 `优题助手-1.9.0.apk` | 1.2MB | [Gitee Release](https://gitee.com/cuijyworkspace/youthelper/releases/download/v1.9.0/%E4%BC%98%E9%A2%98%E5%8A%A9%E6%89%8B-1.9.0.apk) |
+| 宣传片 横版 16:9 `优题助手-宣传片-横版.mp4` | 11MB | [Gitee Release](https://gitee.com/cuijyworkspace/youthelper/releases/download/v1.9.0/%E4%BC%98%E9%A2%98%E5%8A%A9%E6%89%8B-%E5%AE%A3%E4%BC%A0%E7%89%87-%E6%A8%AA%E7%89%88.mp4) |
+| 宣传片 竖屏 9:16 `优题助手-宣传片-竖屏.mp4` | 11MB | [Gitee Release](https://gitee.com/cuijyworkspace/youthelper/releases/download/v1.9.0/%E4%BC%98%E9%A2%98%E5%8A%A9%E6%89%8B-%E5%AE%A3%E4%BC%A0%E7%89%87-%E7%AB%96%E5%B1%8F.mp4) |
+| Windows 安装包 `优题助手-Setup-1.9.0.exe` | 116MB | GitHub Releases（体积超 Gitee 附件上限，只放 GitHub） |
+| 两个平台 `优题助手-1.9.0-分发包.zip` | 117MB | GitHub Releases（同上） |
+
+> Gitee Release 页面：https://gitee.com/cuijyworkspace/youthelper/releases
 
 > 安装包本体不放进仓库（exe 116MB，超过 GitHub 单文件 100MB 上限），单独发。
 > 仓库地址：https://github.com/cuiJY0111/youthelper
